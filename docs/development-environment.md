@@ -101,10 +101,10 @@ use the same essential gate: start from synchronized `main`, keep one focused ch
 All steps must pass before the change is committed, pushed, or submitted as a pull request. A file
 change after a successful complete gate requires running the gate again.
 
-The primary agent uses `gpt-6-sol` with `xhigh` reasoning and owns integration, Git and GitHub
-writes, and the final complete gate. Worker agents may perform bounded implementation, research,
-review, or non-mutating verification, but they never perform Git or GitHub writes. Formatting can
-change repository files, so the complete check remains the primary agent's final responsibility.
+The primary agent owns integration, Git and GitHub writes, and the final complete gate.
+Worker agents may perform bounded implementation, research, review, or non-mutating verification,
+but they never perform Git or GitHub writes. Formatting can change repository files, so the
+complete check remains the primary agent's final responsibility.
 
 ## Update the container
 
@@ -126,13 +126,8 @@ and cleanup before treating its result as evidence.
 
 ## Agent-assisted verification
 
-Repository model defaults and role overrides live in [`.codex/`](../.codex/); permissions and
-workflow ownership remain defined in [`AGENTS.md`](../AGENTS.md). Reload or start a new trusted
-project session after updating configuration; the primary manager must use `gpt-6-sol` with
-`xhigh` reasoning. Keep any explicit primary-session override aligned with Sol/xhigh.
-Unnamed subagents default to `gpt-6.2-sol` with `medium` reasoning. Follow the task-specific model
-and reasoning choices in [`AGENTS.md`](../AGENTS.md#agent-roles-and-verification) when overriding
-that default.
+The [QuadletLens agent instructions](../AGENTS.md#agent-roles-and-verification) link to BoxFerry's
+canonical agent definitions and describe the local coordination and verification rules.
 
 Use `./scripts/check-all.sh --check` to run the complete gate without formatting repository-owned
 files. The default command (or `--fix`) still formats first. Both modes run the same validation;
@@ -140,5 +135,5 @@ ignored caches and build artifacts may change. Verifiers report failures without
 and the primary agent owns the final complete gate and task-related merges within the standing
 authorization in [`AGENTS.md`](../AGENTS.md).
 
-The shell-runner regression tests target the Linux Dev Container gate. Agent-configuration checks
-remain platform-independent; macOS client compatibility is intended but has no CI validation lane.
+The shell-runner regression tests target the Linux Dev Container gate. macOS client compatibility
+has no CI validation lane.

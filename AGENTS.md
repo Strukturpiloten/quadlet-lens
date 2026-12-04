@@ -151,27 +151,10 @@ remains the primary agent's responsibility. Subagents never commit, push, publis
 
 ## Agent roles and verification
 
-Use [`presentation_worker`](.codex/agents/presentation-worker.toml) with `gpt-6.1-terra` and
-`medium` reasoning for bounded documentation, website presentation, visual inspection, and small
-presentation fixes with explicit expected behavior. Escalate architecture, native-format semantics,
-security, migrations, and ambiguous changes to a Sol agent. A Sol reviewer independently checks the
-result; Terra does not replace required review or complete gates. Task-specific Terra effort may be
-`medium`, `high`, or `xhigh`. This role grants no additional permissions or browser/API mutation,
-publication, or deployment authority. The allocation follows [OpenAI model guidance](https://learn.chatgpt.com/docs/model-selection)
-and [Terra capabilities](https://developers.openai.com/api/docs/models/gpt-6.1-terra); compare
-representative results rather than assuming superiority.
-Start a new trusted project session to load changed role definitions; editing TOML does not switch
-already running agents.
-
-Model defaults belong in [`.codex/config.toml`](.codex/config.toml); task-specific models and
-reasoning belong in [`.codex/agents/`](.codex/agents/). The primary manager always uses
-`gpt-6-sol` with `xhigh` reasoning. Unnamed subagents default to `gpt-6.2-sol` with `medium`
-reasoning. Implementation, specification research, and independent review use `gpt-6.2-sol` with
-`high` reasoning; check-only verification uses `gpt-6-luna` with `high` reasoning.
-Task-specific subagents may use `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, or `gpt-6.2-astra`
-with `medium`, `high`, or `xhigh` reasoning. Reserve Astra for particularly difficult tasks.
-Use Luna for bounded read-only exploration.
-These model settings do not expand the workspace scope or grant additional permissions.
+BoxFerry owns the primary-agent and worker-role definitions. Follow
+[BoxFerry's agent policy](https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#agent-roles-and-verification)
+when selecting agents. QuadletLens task assignments and the local permissions above govern
+checkout access, Git and GitHub writes, and external actions.
 
 - Delegate bounded tasks when independent work can usefully proceed in parallel. Define the shared
   contract and explicit repository, checkout, and file ownership before delegation.
@@ -179,7 +162,6 @@ These model settings do not expand the workspace scope or grant additional permi
   the session's actual runtime limit. Eight is a ceiling, not a target or eight distinct roles:
   several subagents may use the same role for independent tasks. Reuse existing subagents for
   related follow-up work. Do not create nested agents to evade the limit.
-- `agents.max_concurrent_threads_per_session = 8` excludes the primary manager.
 - Never run two writers in one checkout. Use separate assigned repositories or worktrees for
   concurrent implementation. Research and review remain read-only.
 - The reviewer checks the original requirements and independent expected results, not just agreement
@@ -205,7 +187,7 @@ either result. Neither mode grants release, publication, or deployment authority
   - Package dependencies: policy-compliant version declarations, lockfiles, and integrity records.
     Document justified exceptions when integrity metadata is unavailable; never invent a checksum, replace a reviewed pin with a floating reference, or weaken existing admission controls.
 - Whenever a pin or definition is added, changed, moved, or removed, review Renovate in the same change: canonical ownership, manager paths, extraction, grouping, approvals, and regression coverage. Update configuration and affected consumers together. If no configuration edit is needed, record verified extraction evidence and the reason in the issue or PR. Avoid duplicate managers for the same operational pin; keep historical evidence and intentional fixtures outside automatic update streams.
-- These rules do not change current validation gates or grant release, publication, deployment, or out-of-workspace authority. Agent model choices remain maintainer-owned routing policy, not automatically updated software dependencies.
+- These rules do not change current validation gates or grant release, publication, deployment, or out-of-workspace authority.
 
 ## Code discovery
 

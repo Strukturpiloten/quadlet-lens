@@ -584,7 +584,7 @@ fn issue_to_pr_workflow_requires_primary_ownership_and_the_complete_local_gate()
                 "## Issue-to-PR contribution workflow",
                 "./scripts/check-all.sh",
                 "All steps must pass before the change is committed, pushed, or submitted",
-                "primary agent uses `gpt-6-sol` with `xhigh` reasoning",
+                "primary agent owns integration, Git and GitHub writes, and the final complete gate",
                 "Worker agents",
                 "never perform Git or GitHub writes",
                 "the primary agent's final responsibility",
@@ -2077,88 +2077,60 @@ fn walk_markdown_files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 }
 
 #[test]
-fn agent_roles_are_explicit() -> Result<(), Box<dyn std::error::Error>> {
-    let root = repository_root();
-    let config = fs::read_to_string(root.join(".codex/config.toml"))?;
-    for required in [
-        "model = \"gpt-6-sol\"",
-        "model_reasoning_effort = \"xhigh\"",
-        "max_concurrent_threads_per_session = 8",
-        "default_subagent_model = \"gpt-6.2-sol\"",
-        "default_subagent_reasoning_effort = \"medium\"",
-        "This limit excludes the primary manager",
-    ] {
-        assert!(config.contains(required), "missing agent default: {required}");
-    }
-    for (role, model, effort, sandbox) in [
-        ("implementation-worker", "gpt-6.2-sol", "high", "workspace-write"),
-        ("specification-researcher", "gpt-6.2-sol", "high", "read-only"),
-        ("reviewer", "gpt-6.2-sol", "high", "read-only"),
-        ("presentation-worker", "gpt-6.1-terra", "medium", "workspace-write"),
-        ("verifier", "gpt-6-luna", "high", "workspace-write"),
-    ] {
-        let text = fs::read_to_string(root.join(format!(".codex/agents/{role}.toml")))?;
-        for (key, value) in [
-            ("model", model),
-            ("model_reasoning_effort", effort),
-            ("sandbox_mode", sandbox),
-        ] {
-            assert!(
-                text.contains(&format!("{key} = \"{value}\"")),
-                "{role}: incorrect {key}"
-            );
-        }
-    }
-    let presentation = fs::read_to_string(root.join(".codex/agents/presentation-worker.toml"))?;
-    for required in [
-        "explicit file ownership",
-        "Escalate architecture, native-format semantics, security, migrations",
-        "Browser and application inspection is read-only",
-        "Git or GitHub writes",
-        "A Sol reviewer independently checks the original requirements",
-    ] {
-        assert!(
-            presentation.contains(required),
-            "missing presentation boundary: {required}"
-        );
-    }
-    let reviewer = fs::read_to_string(root.join(".codex/agents/reviewer.toml"))?;
-    assert!(reviewer.contains("original user requirements"));
-    assert!(reviewer.contains("independent expected results"));
-    let verifier = fs::read_to_string(root.join(".codex/agents/verifier.toml"))?;
-    assert!(verifier.contains("./scripts/check-all.sh --check"));
-    assert!(verifier.contains("never run the default formatting gate"));
-    assert!(verifier.contains("Escalate complex failure diagnosis to the primary agent for a gpt-6.2-sol agent"));
-    assert!(verifier.contains("remain check-only and do not edit tracked files"));
-    let instructions = fs::read_to_string(root.join("AGENTS.md"))?
+fn agent_coordination_uses_canonical_definitions_and_local_verification() -> Result<(), String> {
+    let instructions = read_repository_file("AGENTS.md")?
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     for required in [
-        "The primary manager always uses",
-        "`gpt-6-sol` with `xhigh` reasoning",
-        "Unnamed subagents default to `gpt-6.2-sol` with `medium`",
-        "Implementation, specification research, and independent review use `gpt-6.2-sol` with `high` reasoning",
-        "check-only verification uses `gpt-6-luna` with `high`",
-        "Task-specific subagents may use `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, or `gpt-6.2-astra` with `medium`, `high`, or `xhigh` reasoning",
-        "Reserve Astra for particularly difficult tasks",
+        "(https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#agent-roles-and-verification)",
+        "Define the shared contract and explicit repository, checkout, and file ownership before delegation",
         "up to eight concurrent subagents plus the primary manager (nine agents in total)",
         "Eight is a ceiling, not a target or eight distinct roles",
         "Reuse existing subagents for related follow-up work",
         "Do not create nested agents to evade the limit",
-        "`agents.max_concurrent_threads_per_session = 8` excludes the primary manager",
         "Never run two writers in one checkout",
+        "The reviewer checks the original requirements and independent expected results",
+        "the verifier runs `./scripts/check-all.sh --check`",
         "Run at most one complete gate or heavy runtime suite at a time",
     ] {
         assert!(instructions.contains(required), "missing agent policy: {required}");
     }
     assert!(!instructions.contains("up to nine concurrent subagents"));
-    assert!(!instructions.contains("high-effort primary"));
+    Ok(())
+}
+
+#[test]
+fn checkout_keeps_agent_definitions_in_boxferry() -> Result<(), Box<dyn std::error::Error>> {
+    let root = repository_root();
+    let roles = root.join(".codex/agents");
+    if roles.try_exists()? {
+        for entry in fs::read_dir(roles)? {
+            let path = entry?.path();
+            assert!(
+                path.extension().is_none_or(|extension| extension != "toml"),
+                "worker role belongs in BoxFerry: {}",
+                path.display()
+            );
+        }
+    }
+
+    let config = root.join(".codex/config.toml");
+    if config.try_exists()? {
+        let config: toml::Value = toml::from_str(&fs::read_to_string(config)?)?;
+        for key in ["model", "model_reasoning_effort"] {
+            assert!(config.get(key).is_none(), "primary setting {key} belongs in BoxFerry");
+        }
+        if let Some(agents) = config.get("agents") {
+            for key in ["default_subagent_model", "default_subagent_reasoning_effort"] {
+                assert!(agents.get(key).is_none(), "worker default {key} belongs in BoxFerry");
+            }
+        }
+    }
     Ok(())
 }
 
 // The full shell gate targets the Linux Dev Container; macOS has no CI validation lane.
-// Keep configuration assertions above platform-independent.
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_gate_modes_and_failure_propagation_are_correct() -> Result<(), Box<dyn std::error::Error>> {
