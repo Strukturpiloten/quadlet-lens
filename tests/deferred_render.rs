@@ -322,7 +322,7 @@ fn reverse_environment_projection_decodes_literal_pairs_and_defers_braced_refere
                 assert_eq!(value, expected);
             }
             (Some(AuthoredContainerEnvironmentDirective::Deferred { .. }), None) => {
-                assert!(!environment.diagnostics().is_empty());
+                assert_ne!(environment.diagnostics(), []);
             }
             _ => return Err("incorrect reverse environment literal/deferred classification".into()),
         }
@@ -360,7 +360,7 @@ fn reverse_mount_projection_distinguishes_whole_and_embedded_dollars() -> Result
         let mounts = parsed.document().container_mounts();
         match (mounts.directives().first(), expected) {
             (Some(NativeMountDirective::Mount(mount)), Some(source)) => assert_eq!(mount.source(), Some(source)),
-            (Some(NativeMountDirective::Deferred { .. }), None) => assert!(!mounts.diagnostics().is_empty()),
+            (Some(NativeMountDirective::Deferred { .. }), None) => assert_ne!(mounts.diagnostics(), []),
             _ => return Err("incorrect reverse mount literal/deferred classification".into()),
         }
         assert_eq!(parsed.syntax().document().render_preserved(), text);
@@ -526,6 +526,6 @@ fn literal_container_keys_are_distinct_from_strict_service_names() -> Result<(),
         parsed.document().container_environment().directives(),
         [quadlet_lens::model::AuthoredContainerEnvironmentDirective::Unmodeled { .. }]
     ));
-    assert!(!parsed.document().container_environment().diagnostics().is_empty());
+    assert_ne!(parsed.document().container_environment().diagnostics(), []);
     Ok(())
 }

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use quadlet_lens::capability::{
-    CapabilityCatalogue, PodmanTarget, PodmanVersion, SupportClassification, VerificationLevel,
+    CapabilityCatalogue, EvidenceRecord, PodmanTarget, PodmanVersion, SupportClassification, VerificationLevel,
 };
 
 const EXPECTED_CAPABILITIES: &str =
@@ -34,7 +34,7 @@ fn supported_range_has_the_reviewed_first_conversion_surface() -> Result<(), Str
         .iter()
         .filter(|evidence| evidence.level() == VerificationLevel::Documentation)
         .collect();
-    assert!(!documentation.is_empty());
+    assert_ne!(documentation, [] as [&EvidenceRecord; 0]);
     assert_eq!(documentation.len(), 552);
     assert!(documentation.iter().all(|evidence| evidence.gap().is_some()));
     let generator = catalogue
@@ -368,7 +368,7 @@ fn supported_range_records_container_batch_keys() -> Result<(), String> {
                 catalogue.evaluate(id, target).classification(),
                 SupportClassification::Native
             );
-            assert!(!capability.evidence().is_empty());
+            assert_ne!(capability.evidence(), [] as [String; 0]);
         } else {
             assert!(capability.native_range().is_none());
             assert_eq!(
@@ -3241,7 +3241,7 @@ fn supported_range_records_pod_service_name() -> Result<(), String> {
         .ok_or_else(|| "pod service-name must have native coverage".to_owned())?;
     assert_eq!(native.minimum(), version(5, 4, 0));
     assert_eq!(native.maximum(), version(6, 1, 2));
-    assert!(capability.unsupported_ranges().is_empty());
+    assert_eq!(capability.unsupported_ranges(), []);
     for (target, expected) in [
         (version(5, 3, 3), SupportClassification::Unknown),
         (version(5, 4, 0), SupportClassification::Native),
@@ -3320,7 +3320,7 @@ fn supported_range_records_pod_completion_keys() -> Result<(), String> {
                     SupportClassification::Unsupported
                 );
             }
-            None => assert!(capability.unsupported_ranges().is_empty()),
+            None => assert_eq!(capability.unsupported_ranges(), []),
         }
         let native_target =
             PodmanTarget::new(native_minimum, Some(native_minimum)).map_err(|error| error.to_string())?;
@@ -4934,7 +4934,7 @@ fn podman_5_4_floor_is_fail_closed_outside_evidence_coverage() -> Result<(), Str
     let mut observed = Vec::new();
     for (label, target) in cases {
         let evaluation = catalogue.evaluate(capability, target);
-        let expected = label.rsplit_once(' ').map(|(_, value)| value).unwrap_or_default();
+        let expected = label.rsplit_once(' ').map_or_default(|(_, value)| value);
         assert_eq!(classification_name(evaluation.classification()), expected);
         observed.push(label);
     }

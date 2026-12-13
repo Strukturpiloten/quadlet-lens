@@ -1320,7 +1320,7 @@ fn validate_historical_image_pins(matrix: &GeneratorMatrix, history: &GeneratorH
     for (image, version) in history.image.iter().zip(expected_images) {
         assert_eq!(image.version, version);
         validate_digest_pinned_reference(&image.reference, &format!("quay.io/podman/stable:v{version}-immutable"))?;
-        assert!(!image.reason.is_empty());
+        assert_ne!(image.reason, "");
         let active = matrix.image.iter().find(|active| active.version == image.version);
         if let Some(active) = active {
             assert_eq!(active.reference, image.reference);
@@ -1401,7 +1401,7 @@ fn validate_historical_source_pins(matrix: &GeneratorMatrix, history: &Generator
         assert_eq!(source.tag, format!("v{version}"));
         assert_eq!(source.tag_object.as_deref(), tag_object);
         assert_eq!(source.commit, commit);
-        assert!(!source.reason.is_empty());
+        assert_ne!(source.reason, "");
         let active = matrix.source.iter().find(|active| active.version == source.version);
         if let Some(active) = active {
             assert_eq!(active.commit, source.commit);

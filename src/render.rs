@@ -258,7 +258,7 @@ impl EnvironmentAssignments {
     }
 
     /// Iterates over the validated assignments in their rendered order.
-    #[must_use]
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &EnvironmentAssignment> {
         self.assignments.iter()
     }

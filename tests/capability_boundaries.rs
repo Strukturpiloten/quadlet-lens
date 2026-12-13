@@ -120,7 +120,7 @@ fn systemd_target_context_is_opt_in_and_only_gates_evidence_backed_upholds() -> 
     assert_eq!(sufficient.systemd_evidence(), ["systemd-249-upholds"]);
     let requires = catalogue.evaluate("systemd.unit.requires", podman);
     assert_eq!(requires.classification(), SupportClassification::Native);
-    assert!(requires.systemd_evidence().is_empty());
+    assert_eq!(requires.systemd_evidence(), [] as [String; 0]);
     let out_of_coverage = catalogue.evaluate(
         "systemd.unit.upholds",
         PodmanTarget::new(PodmanVersion::new(6, 1, 3), Some(PodmanVersion::new(6, 1, 3)))
@@ -128,10 +128,10 @@ fn systemd_target_context_is_opt_in_and_only_gates_evidence_backed_upholds() -> 
             .with_systemd_version(SystemdVersion::new(249)),
     );
     assert_eq!(out_of_coverage.classification(), SupportClassification::Unknown);
-    assert!(out_of_coverage.systemd_evidence().is_empty());
+    assert_eq!(out_of_coverage.systemd_evidence(), [] as [String; 0]);
     let unknown = catalogue.evaluate("systemd.unit.not-a-capability", podman);
     assert_eq!(unknown.classification(), SupportClassification::Unknown);
-    assert!(unknown.systemd_evidence().is_empty());
+    assert_eq!(unknown.systemd_evidence(), [] as [String; 0]);
     for spelling in ["", "0249", "249.1", "v249", "18446744073709551616"] {
         assert_eq!(
             spelling
