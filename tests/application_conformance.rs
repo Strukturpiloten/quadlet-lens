@@ -76,7 +76,7 @@ fn nextcloud_units_preserve_independent_native_meaning_and_relationships() -> Re
             .collect::<Vec<_>>(),
         ["POSTGRES_HOST", "REDIS_HOST", "POSTGRES_PASSWORD", "REDIS_PASSWORD",]
     );
-    assert!(app_environment.diagnostics().is_empty());
+    assert_eq!(app_environment.diagnostics(), []);
     assert_literal_environment(
         application.document("app.container")?,
         &[
@@ -306,8 +306,11 @@ fn forgejo_units_preserve_ports_identity_external_network_and_storage() -> Resul
         typed_values(forgejo, EntryKind::Container(ContainerKey::Network)),
         ["backend.network", "edge"]
     );
-    assert!(typed_values(forgejo, EntryKind::SystemdUnit(SystemdUnitKey::Requires)).is_empty());
-    assert!(forgejo.container_commands().directives().is_empty());
+    assert_eq!(
+        typed_values(forgejo, EntryKind::SystemdUnit(SystemdUnitKey::Requires)),
+        [] as [&str; 0]
+    );
+    assert_eq!(forgejo.container_commands().directives(), []);
     assert_redacted(
         &application,
         &[
@@ -478,7 +481,7 @@ fn assert_literal_environment(document: &QuadletDocument, expected: &[(&str, &st
         assert_eq!(directive.name(), Some(*name));
         assert_eq!(directive.literal_value(), Some(*value));
     }
-    assert!(environment.diagnostics().is_empty());
+    assert_eq!(environment.diagnostics(), []);
 }
 
 fn assert_command(document: &QuadletDocument, expected: &[&str]) -> Result<(), String> {

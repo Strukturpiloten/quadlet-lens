@@ -47,7 +47,7 @@ fn authored_container_environment_view_preserves_order_resets_empty_values_and_c
     .map_err(|error| error.to_string())?;
     let environment = parsed.document().container_environment();
     assert!(environment.is_complete());
-    assert!(environment.diagnostics().is_empty());
+    assert_eq!(environment.diagnostics(), []);
     assert_eq!(environment.directives().len(), 9);
     assert!(matches!(
         environment.directives(),
@@ -124,8 +124,8 @@ fn authored_container_environment_view_is_empty_and_complete_for_non_container_d
     )
     .map_err(|error| error.to_string())?;
     let environment = parsed.document().container_environment();
-    assert!(environment.directives().is_empty());
-    assert!(environment.diagnostics().is_empty());
+    assert_eq!(environment.directives(), []);
+    assert_eq!(environment.diagnostics(), []);
     assert!(environment.is_complete());
     Ok(())
 }
@@ -761,7 +761,7 @@ fn image_containers_conf_module_preserves_every_opaque_physical_value_without_mo
             .any(|entry| entry.kind() == EntryKind::Image(ImageKey::ContainersConfModule)
                 && entry.value().is_continued())
     );
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -920,7 +920,7 @@ fn image_global_args_remain_repeatable_opaque_physical_lines() -> Result<(), Str
             && entry.value().is_continued()
             && entry.value().continuations()[0].text() == "text"
     }));
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1183,7 +1183,7 @@ fn build_ignore_file_is_unknown_and_preserved_outside_build() -> Result<(), Stri
     let entry = result.document().entries().nth(1).ok_or("missing entry")?;
     assert_eq!(entry.kind(), EntryKind::Unknown);
     assert_eq!(entry.value().primary().text(), "./container.ignore");
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1342,7 +1342,7 @@ fn build_annotation_preserves_every_opaque_physical_line_in_source_order() -> Re
             ("malformed = value ", ValueKind::Opaque),
         ]
     );
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1355,7 +1355,7 @@ fn build_annotation_is_unknown_and_preserved_outside_build() -> Result<(), Strin
     let entry = result.document().entries().nth(1).ok_or("missing entry")?;
     assert_eq!(entry.kind(), EntryKind::Unknown);
     assert_eq!(entry.value().primary().text(), "org.example.pod=one");
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1509,7 +1509,7 @@ fn build_group_add_values_remain_repeatable_opaque_physical_lines_in_source_orde
         .map(|entry| (entry.value().primary().text(), entry.value_kind()))
         .collect();
     assert_eq!(groups, [("1234", ValueKind::Opaque), ("5678", ValueKind::Opaque)]);
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1535,7 +1535,7 @@ fn build_dns_values_remain_repeatable_opaque_physical_lines_in_source_order() ->
             ("2001:4860:4860::8888", ValueKind::Opaque)
         ]
     );
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1563,7 +1563,7 @@ fn build_dns_option_values_preserve_empty_entries_and_source_order() -> Result<(
             ("use-vc", ValueKind::Opaque)
         ]
     );
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -1582,7 +1582,7 @@ fn build_dns_search_values_remain_repeatable_opaque_physical_lines() -> Result<(
         .map(|entry| entry.value().primary().text())
         .collect();
     assert_eq!(values, ["old.example", "", "corp.example", "."]);
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     Ok(())
 }
 
@@ -5352,7 +5352,7 @@ fn image_unit_references_and_dangling_continuations_stay_explicit() -> Result<()
     assert!(!dangling.syntax().is_valid());
     let image = container_entry(&dangling, ContainerKey::Image, 0)?;
     assert!(image.value().is_continued());
-    assert!(image.value().continuations().is_empty());
+    assert_eq!(image.value().continuations(), []);
     Ok(())
 }
 
@@ -6128,7 +6128,7 @@ fn remaining_pod_keys_preserve_opaque_values_cardinality_and_mapping_diagnostics
                 .any(|entry| entry.kind() == EntryKind::Pod(key))
         );
     }
-    assert!(result.model_diagnostics().is_empty());
+    assert_eq!(result.model_diagnostics(), []);
     let conflicts = QuadletDocument::parse(
         QuadletUnitType::Pod,
         SourceId::new(1_091),

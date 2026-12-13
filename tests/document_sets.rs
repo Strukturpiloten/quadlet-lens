@@ -488,7 +488,7 @@ fn document_set_resolves_artifact_volume_and_mount_references_without_guessing_s
     ])
     .map_err(|error| error.to_string())?;
     assert!(wrong_suffix.is_valid(), "{:#?}", wrong_suffix.diagnostics());
-    assert!(wrong_suffix.graph().references().is_empty());
+    assert_eq!(wrong_suffix.graph().references(), []);
     let mount = wrong_suffix.documents()[0]
         .document()
         .entries()
@@ -577,7 +577,7 @@ fn document_set_reports_missing_ambiguous_and_duplicate_identities() -> Result<(
         ambiguous.graph().references()[0].resolution(),
         ReferenceResolution::Ambiguous { candidates: 2 }
     );
-    assert!(ambiguous.graph().edges().is_empty());
+    assert_eq!(ambiguous.graph().edges(), []);
     assert!(ambiguous.document("duplicate.network").is_none());
 
     let duplicate_source = QuadletDocumentSet::new([

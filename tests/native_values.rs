@@ -228,7 +228,7 @@ fn native_overlay_volume_option_remains_native_evidence_without_portability_clai
         "[Container]\nImage=example.invalid/application\nVolume=cache.volume:/var/overlay:O\n",
     )?;
     let mounts = container.container_mounts();
-    assert!(mounts.diagnostics().is_empty());
+    assert_eq!(mounts.diagnostics(), []);
     assert!(matches!(
         mounts.directives(),
         [NativeMountDirective::Mount(mount)]
@@ -366,6 +366,6 @@ fn literal_entrypoint_is_distinct_native_evidence() -> Result<(), String> {
     assert_eq!(command.syntax(), NativeCommandSyntax::EntrypointLiteral);
     assert_eq!(command.arguments(), ["/usr/bin/app"]);
     assert_eq!(&source[command.span().start()..command.span().end()], "/usr/bin/app");
-    assert!(commands.diagnostics().is_empty());
+    assert_eq!(commands.diagnostics(), []);
     Ok(())
 }
