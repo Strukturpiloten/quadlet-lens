@@ -817,7 +817,7 @@ const PRIVILEGED_ALTERNATE_FORMS: &[&str] = &[
     "'--privileged'",
 ];
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct GeneratorMatrix {
     schema: u32,
@@ -839,7 +839,7 @@ struct GeneratorMatrix {
     source: Vec<GeneratorSource>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct GeneratorImage {
     version: String,
@@ -848,7 +848,7 @@ struct GeneratorImage {
     smoke: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct GeneratorSource {
     version: String,
@@ -1525,17 +1525,29 @@ fn generator_matrix_requires_a_discovery_signal_and_keeps_it_separate_from_revie
     let wrong_minor = parse_generator_matrix(&wrong_minor)?;
     assert!(validate_current_target_metadata(&wrong_minor).is_err());
 
-    let discovered_update = replace_matrix_string_assignment(MATRIX, "latest_5_8", Some("5.8.8"))?;
+    // Control the discovery inputs so each simulated advance has a distinct starting value.
+    let fixture = replace_matrix_string_assignment(MATRIX, "latest_5_8", Some("5.8.8"))?;
+    let fixture = replace_matrix_string_assignment(&fixture, "latest_6_1", Some("6.1.3"))?;
+    let fixture = replace_matrix_string_assignment(&fixture, "latest_upstream", Some("6.1.4"))?;
+    let mut expected = parse_generator_matrix(&fixture)?;
+    validate_current_target_metadata(&expected)?;
+    assert_eq!(expected.latest_5_8, "5.8.8");
+    assert_eq!(expected.latest_6_1, "6.1.3");
+    assert_eq!(expected.latest_upstream, "6.1.4");
+    assert_eq!(expected.tracked_current, "6.1.2");
+
+    let discovered_update = replace_matrix_string_assignment(&fixture, "latest_5_8", Some("5.8.9"))?;
     let discovered = parse_generator_matrix(&discovered_update)?;
     validate_current_target_metadata(&discovered)?;
-    assert_eq!(discovered.tracked_current, "6.1.2");
-    assert_eq!(discovered.latest_upstream, "6.1.2");
+    "5.8.9".clone_into(&mut expected.latest_5_8);
+    // Compare the entire matrix, including the other discovery values and active lane pins.
+    assert_eq!(discovered, expected);
 
-    let new_minor = replace_matrix_string_assignment(MATRIX, "latest_upstream", Some("6.2.0"))?;
+    let new_minor = replace_matrix_string_assignment(&discovered_update, "latest_upstream", Some("6.2.0"))?;
     let discovered = parse_generator_matrix(&new_minor)?;
     validate_current_target_metadata(&discovered)?;
-    assert_eq!(discovered.latest_6_1, "6.1.2");
-    assert_eq!(discovered.tracked_current, "6.1.2");
+    "6.2.0".clone_into(&mut expected.latest_upstream);
+    assert_eq!(discovered, expected);
     Ok(())
 }
 
