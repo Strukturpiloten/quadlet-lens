@@ -95,6 +95,7 @@ Documentation-only changes, including `AGENTS.md`, can be checked with file-form
 alone. Use the [pinned Markdown tools](development-environment.md#daily-workflow) on the changed
 files. Use `git diff --check <base>` for whitespace in tracked files, with `<base>` set to the pull
 request's merge base. For a new untracked file, use `git diff --no-index --check -- /dev/null <file>`.
+Read the whitespace diagnostics. Exit status 1 by itself can mean Git found ordinary differences.
 
 The local planner, local tests, and full local CI are optional development tools. Follow explicit
 task-specific validation and release qualification requirements. Hosted `Required CI` still checks

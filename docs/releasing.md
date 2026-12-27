@@ -37,9 +37,10 @@ continues to identify repository `quadlet-lens`, workflow `release.yml`, and env
    release branch, or manually created release pull request is needed.
 2. Review the release-plz pull request. It updates the Cargo version, lockfile, and root
    `CHANGELOG.md`. Normal CI must pass before merge.
-3. Merge the release-plz pull request. Only a merged pull request whose head starts with
-   `release-plz-` dispatches the protected `Release` workflow. The dispatcher retries bounded
-   GitHub associated-pull-request metadata before concluding that a push is not a release merge.
+3. The Architect obtains explicit owner approval for the product release before Integration merges
+   the release-plz pull request. Only a merged pull request whose head starts with `release-plz-`
+   dispatches the protected `Release` workflow. The dispatcher retries bounded GitHub
+   associated-pull-request metadata before concluding that a push is not a release merge.
 
 4. Release first calls the complete deterministic CI workflow and the reusable native generator
    workflow at the exact candidate SHA. The latter executes the full pinned generator matrix and

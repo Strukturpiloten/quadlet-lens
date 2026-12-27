@@ -85,8 +85,8 @@ recorded outer runtime identity, scoped nested-generator privilege and unchanged
 
 ## Workspace scope and standing GitHub authorization
 
-The maintainer grants standing authorization for task-related Git and GitHub work only in these
-workspace repositories:
+The maintainer grants standing authorization for assigned implementation and maintenance work in
+these workspace repositories:
 
 - `Strukturpiloten/boxferry`
 - `Strukturpiloten/compose-lens`
@@ -100,23 +100,40 @@ pull requests, branches, settings, or workflows. An upstream documentation refer
 permission to operate on that upstream repository. A newly discovered checkout is not implicitly
 in scope.
 
-For user-requested work within this scope, the primary agent may create issues, branches, commits,
-pushes, and pull requests and merge verified task-related pull requests without asking for renewed
-approval. This permission does not authorize unrelated backlog work, implementation of
-discussion-only proposals, or expansion of the requested product scope. A later user instruction
-may narrow or revoke this permission.
+Routine work within an assignment needs no renewed owner approval. It includes the necessary
+tools, permitted worker choices, fixes and CI recovery, clean default-branch synchronization,
+scoped worktrees, verified disposable cleanup, conflict resolution that preserves existing work,
+the issue and pull request lifecycle, ordinary release preparation, and eligible ordinary
+protected merges. The assignment's limits, existing role permissions, required reviews, checks,
+and branch and environment protections apply. A later owner instruction may narrow or revoke
+the grant.
 
-Immediately before merging, read back the exact head commit and verify that the pull request is
-ready, mergeable, independently reviewed, and has every required check successful. Use the normal
-merge method with an exact-head safeguard; never bypass branch protection or use an administrator
-override. Read back the merged state and merge commit, synchronize local `main` with `origin/main`,
-and remove the task's recorded worktrees and verified merged local branches while preserving
-unrelated work.
+The grant covers existing automatic website and documentation publication, including Pages,
+triggered by an otherwise authorized ordinary protected merge. Follow existing approval checks
+and environment protections.
 
-This standing permission does not authorize releases, publication, deployment operations, or
-merging release/publication/deployment pull requests; those require a separate explicit request.
-The primary agent owns all Git and GitHub writes. Subagents remain within their assigned task and
-checkout and must not perform those writes.
+Explicit owner approval is required for deliberate product or container image releases, manual
+or direct production deployments, new or changed deployment paths or behavior, bypass requests,
+changes to security controls, privileges, administration or protections, major decisions or
+commitments outside the assignment, irreversible loss of unique work, and owner-only access.
+Escalate through the Architect, who checks existing grants and permitted alternatives before
+asking the owner.
+
+Assign exactly one scoped Integration writer per task for Git, GitHub, and worktree writes. Prefer
+the checked-in `integration_worker`. If it is unavailable or cannot perform the operation, the
+Architect may explicitly name one `gpt-6.2-sol` worker with verified `high` effort and existing
+permissions as the substitute. Record the reason and the exact Architect handoff. Include the
+repository, worktree, intended writes, expected head and base, work state, and applicable review,
+check, approval, and merge eligibility evidence. Confirm that any outgoing writer has stopped
+before activating a substitute. Role transfer grants no additional permissions.
+
+The Architect reviews the actual diff and evidence before directing Integration to merge.
+Immediately before merging, Integration reads back the exact head and verifies that the pull
+request is ready, mergeable, and independently reviewed, that all required checks passed, and
+that all required approvals were granted.
+Use the normal protected merge or queue with an exact-head safeguard and honor branch protection
+without an administrator override. Read back the merged state and merge commit, synchronize local
+`main` with `origin/main`, and preserve unrelated work during cleanup.
 
 ## GitHub issue-to-PR workflow
 
@@ -138,24 +155,21 @@ For user-requested work within the authorized workspace scope:
    `ci`, `build`, `style`, or `chore` for maintenance so release-plz ignores it.
 9. Read the pull request back and report the issue, branch, commit, validation, URL, and checks.
 
-The primary agent owns Git and GitHub writes, integration review, final changed-file checks,
-staging, and pull-request readback.
-
-Worker subagents never execute the Git or GitHub write steps. They may perform bounded research,
-implementation, review, or non-mutating verification. Final verification remains the primary
-agent's responsibility. Subagents never commit, push, publish, tag, or release.
+The assigned Integration writer owns Git and GitHub writes, verifies final changed-file evidence,
+and handles staging and pull request readback. The Architect reviews the diff and evidence.
+Other workers stay within their assigned research, implementation, review, or verification roles.
 
 ## Multi-agent coordination
 
 - Delegate only bounded tasks with independently verifiable results.
 - Never run two writing agents in this checkout concurrently.
 - Run read-only review or verification after writing finishes.
-- The primary agent reviews every diff and owns cross-repository API decisions.
+- The Architect reviews every diff and owns cross-repository API decisions.
 
 ## Agent roles and verification
 
-BoxFerry owns the primary-agent and worker-role definitions. Follow
-[BoxFerry's agent policy](https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#agent-roles-and-verification)
+BoxFerry owns the Architect and worker-role definitions. Follow
+[BoxFerry's agent policy](https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#workers-and-subagents)
 when selecting agents. QuadletLens task assignments and the local permissions above govern
 checkout access, Git and GitHub writes, and external actions.
 
@@ -173,13 +187,11 @@ checkout access, Git and GitHub writes, and external actions.
   formatting or editing tracked files. Ordinary pull requests require the applicable changed-file
   formatting, lint, and whitespace checks. Run local tests or full local CI only when assigned.
 - Run at most one complete gate or heavy runtime suite at a time across this workspace. Agent
-  concurrency is not permission for competing builds. The primary owns integration, final
-  verification, and every authorized Git or GitHub write.
+  concurrency is not permission for competing builds.
 
 When using the complete local suite, `./scripts/check-all.sh` formats before checking and
 `./scripts/check-all.sh --check` runs the same checks without formatting. A later edit invalidates
-the result for the previous content. Follow the separate authorization requirements for release,
-publication, and deployment.
+the result for the previous content.
 
 ## Cross-repository workflow version policy
 
@@ -192,7 +204,7 @@ publication, and deployment.
   - Package dependencies: policy-compliant version declarations, lockfiles, and integrity records.
     Document justified exceptions when integrity metadata is unavailable; never invent a checksum, replace a reviewed pin with a floating reference, or weaken existing admission controls.
 - Whenever a pin or definition is added, changed, moved, or removed, review Renovate in the same change: canonical ownership, manager paths, extraction, grouping, approvals, and regression coverage. Update configuration and affected consumers together. If no configuration edit is needed, record verified extraction evidence and the reason in the issue or PR. Avoid duplicate managers for the same operational pin; keep historical evidence and intentional fixtures outside automatic update streams.
-- These rules do not change current validation gates or grant release, publication, deployment, or out-of-workspace authority.
+- Follow the existing validation gates and the standing authorization boundaries above.
 
 ## Code discovery
 
@@ -203,9 +215,11 @@ For string literals, configuration, scripts, and documentation, start with `rg` 
 
 ## After an authorized merge
 
-Read back the merged state and exact merge commit, then synchronize the primary checkout with
-`origin/main`. Preserve unrelated files. Remove only the recorded task worktree with
-`git worktree remove <recorded-path>`, delete the verified merged local issue branch with
-`git branch --delete --force TheRealBecks/issue<NUMBER>`, and run
-`git worktree prune --verbose`. Read back `git worktree list --porcelain` and
+Integration reads back the merged state and exact merge commit, then fast-forwards the primary
+checkout to `origin/main` when clean and safe. Preserve local changes and divergent commits.
+Before removing the recorded task worktree, verify that it is inactive, that its exact head was
+included in the merge, and that its index, tracked, untracked, and ignored files contain no
+unpreserved work. Use `git worktree remove <recorded-path>` and delete the verified merged local
+issue branch with `git branch --delete --force TheRealBecks/issue<NUMBER>`. Run
+`git worktree prune --verbose` and read back `git worktree list --porcelain` and
 `git status --short --branch`; do not leave stale task worktree registrations.

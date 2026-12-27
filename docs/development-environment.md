@@ -102,9 +102,8 @@ Before committing, pushing, or opening or updating an ordinary pull request, run
 [formatting, lint, and whitespace checks on the changed files](testing.md#local-validation-before-a-pull-request).
 Repeat the applicable checks after edits. Local tests and full local CI are optional.
 
-The primary agent owns integration, Git and GitHub writes, and final changed-file checks.
-Worker agents may perform bounded implementation, research, review, or non-mutating verification,
-but they never perform Git or GitHub writes.
+The Architect reviews the diff and evidence. The assigned Integration writer owns Git and GitHub
+writes and verifies final changed-file evidence. Other workers stay within their assigned roles.
 
 ## Update the container
 
@@ -132,8 +131,8 @@ canonical agent definitions and describe the local coordination and verification
 Verifiers run assigned checks in check mode and report failures without fixing files. When the
 complete local suite is assigned, use `./scripts/check-all.sh --check`. The default command (or
 `--fix`) formats first. Both modes run the same validation and may update ignored caches and build
-artifacts. The primary agent owns final verification and task-related merges within the standing
-authorization in [`AGENTS.md`](../AGENTS.md).
+artifacts. Integration handles eligible protected merges after the Architect reviews the diff
+and evidence, following the [standing authorization](../AGENTS.md#workspace-scope-and-standing-github-authorization).
 
 The shell-runner regression tests target the Linux Dev Container gate. macOS client compatibility
 has no CI validation lane.
