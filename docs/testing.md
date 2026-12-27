@@ -85,12 +85,27 @@ should normally be reduced to a small authored fixture.
 Never add credentials or values that resemble usable credentials. Sensitive-path tests use obvious
 canaries and verify repository-owned debug redaction.
 
+## Local validation before a pull request
+
+Before opening or updating an ordinary pull request, run the formatting, lint, and whitespace
+checks that apply to the changed files. Include all files intended for the pull request, whether
+committed, staged, unstaged, or new. Repeat the applicable checks after edits.
+
+Documentation-only changes, including `AGENTS.md`, can be checked with file-format tools and Git
+alone. Use the [pinned Markdown tools](development-environment.md#daily-workflow) on the changed
+files. Use `git diff --check <base>` for whitespace in tracked files, with `<base>` set to the pull
+request's merge base. For a new untracked file, use `git diff --no-index --check -- /dev/null <file>`.
+
+The local planner, local tests, and full local CI are optional development tools. Follow explicit
+task-specific validation and release qualification requirements. Hosted `Required CI` still checks
+the exact candidate using trusted policy, and merge-queue and release requirements still apply.
+
 ## Commands
 
-Run the complete deterministic gate before commit:
+For optional complete local validation in check mode:
 
 ```console
-./scripts/check-all.sh
+./scripts/check-all.sh --check
 ```
 
 Useful focused checks are:
@@ -119,8 +134,9 @@ cargo ci-application-generators
 cargo ci-real-world-quadlet
 ```
 
-`check-all.sh` formats repository-owned files before running deterministic Rust, coverage, MSRV,
-dependency, package, local-link, workflow, and SemVer checks. Any later edit invalidates the run.
+By default, `check-all.sh` formats repository-owned files before running deterministic Rust,
+coverage, MSRV, dependency, package, local-link, workflow, and SemVer checks. Check mode runs the
+same suite without formatting. Any later edit invalidates the result for the previous content.
 
 See [Generator matrix](generator-matrix.md) and
 [Real-world corpus](real-world-quadlet-corpus.md) before changing those harnesses.

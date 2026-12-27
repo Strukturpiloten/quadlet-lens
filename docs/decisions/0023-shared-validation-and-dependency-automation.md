@@ -80,13 +80,22 @@ the complete local gate adds no image executor or privileged setup. Source tests
 probes do not establish image readiness. Actual native qualification, App smoke and any later
 updater activation require their separate evidence; no updater schedule or publication is enabled.
 
+## Amendment to local pre-PR validation
+
+Ordinary pull request creation and updates require applicable
+[changed-file formatting, lint, and whitespace checks](../testing.md#local-validation-before-a-pull-request).
+Documentation-only changes, including `AGENTS.md`, can be checked with file-format tools and Git
+alone. The local planner, local tests, and full local CI are optional development tools. Explicit
+task-specific validation and release qualification still apply. Hosted `Required CI` retains
+trusted-base selection and exact-candidate evidence, including merge-queue validation.
+
 ## Consequences
 
 Libraries have no BoxFerry product dependency. QuadletLens owns fixtures, coverage thresholds,
 generator/source/image pins, budgets, cleanup and native tests; the shared project owns policy
 implementation and its behavioral regressions. Consumer tests exercise effective presets,
-independent drift, failure propagation and exact receipts. Complete repository and native gates
-remain necessary before submission or publication.
+independent drift, failure propagation and exact receipts. Publication still requires complete
+repository validation and independent native gates.
 
 ## Alternatives
 

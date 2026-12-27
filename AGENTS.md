@@ -126,8 +126,11 @@ For user-requested work within the authorized workspace scope:
 2. Search for a duplicate issue and create one focused issue if needed.
 3. Fetch `origin/main`, verify local `main`, and create `TheRealBecks/issue<NUMBER>`.
 4. Implement and review without staging unrelated paths.
-5. Run `./scripts/check-all.sh`. This is a hard gate against commit, push, or pull-request
-   creation. Any later source, test, configuration, or documentation edit invalidates the run.
+5. Run applicable formatting, lint, and whitespace checks on the changed files after the final
+   edit, before committing, pushing, or opening or updating an ordinary pull request. Follow the
+   [changed-file checks](docs/testing.md#local-validation-before-a-pull-request). Local tests and
+   full local CI are optional for ordinary pull requests. Follow any explicitly assigned
+   validation and release qualification requirements.
 6. Stage explicit paths, run `git diff --cached --check`, review the staged diff, and create one
    intentional commit.
 7. Push and open a ready pull request containing `Closes #<NUMBER>`.
@@ -135,12 +138,12 @@ For user-requested work within the authorized workspace scope:
    `ci`, `build`, `style`, or `chore` for maintenance so release-plz ignores it.
 9. Read the pull request back and report the issue, branch, commit, validation, URL, and checks.
 
-The primary agent owns Git and GitHub writes, integration review, the final complete gate, staging,
-and pull-request readback.
+The primary agent owns Git and GitHub writes, integration review, final changed-file checks,
+staging, and pull-request readback.
 
 Worker subagents never execute the Git or GitHub write steps. They may perform bounded research,
-implementation, review, or non-mutating verification. The final formatting and complete gate
-remains the primary agent's responsibility. Subagents never commit, push, publish, tag, or release.
+implementation, review, or non-mutating verification. Final verification remains the primary
+agent's responsibility. Subagents never commit, push, publish, tag, or release.
 
 ## Multi-agent coordination
 
@@ -166,15 +169,17 @@ checkout access, Git and GitHub writes, and external actions.
   concurrent implementation. Research and review remain read-only.
 - The reviewer checks the original requirements and independent expected results, not just agreement
   between the implementation and its tests.
-- After writing finishes, the verifier runs `./scripts/check-all.sh --check`. It reports failures
-  without formatting or editing tracked files; ignored build artifacts and caches are allowed.
+- After writing finishes, the verifier runs the assigned checks and reports failures without
+  formatting or editing tracked files. Ordinary pull requests require the applicable changed-file
+  formatting, lint, and whitespace checks. Run local tests or full local CI only when assigned.
 - Run at most one complete gate or heavy runtime suite at a time across this workspace. Agent
-  concurrency is not permission for competing builds. The primary owns integration, the final
-  complete gate, and every authorized Git or GitHub write.
+  concurrency is not permission for competing builds. The primary owns integration, final
+  verification, and every authorized Git or GitHub write.
 
-The default `./scripts/check-all.sh` still formats before checking. `--check` runs the same
-complete gate without source formatting; it is not a reduced test tier. A later edit invalidates
-either result. Neither mode grants release, publication, or deployment authority.
+When using the complete local suite, `./scripts/check-all.sh` formats before checking and
+`./scripts/check-all.sh --check` runs the same checks without formatting. A later edit invalidates
+the result for the previous content. Follow the separate authorization requirements for release,
+publication, and deployment.
 
 ## Cross-repository workflow version policy
 
