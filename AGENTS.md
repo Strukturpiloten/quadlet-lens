@@ -94,6 +94,8 @@ these workspace repositories:
 - `Strukturpiloten/quadlet-lens`
 - `Strukturpiloten/boxferry-website`
 - `Strukturpiloten/docker-lens`
+- `Strukturpiloten/kubernetes-lens`
+- `Strukturpiloten/containers`
 
 Do not work on or modify any repository outside this explicit allowlist, including its issues,
 pull requests, branches, settings, or workflows. An upstream documentation reference is not
@@ -113,19 +115,21 @@ triggered by an otherwise authorized ordinary protected merge. Follow existing a
 and environment protections.
 
 Explicit owner approval is required for deliberate product or container image releases, manual
-or direct production deployments, new or changed deployment paths or behavior, bypass requests,
-changes to security controls, privileges, administration or protections, major decisions or
-commitments outside the assignment, irreversible loss of unique work, and owner-only access.
+or direct production deployments and other deliberate deployments, opening or merging release or
+deployment pull requests, new or changed deployment paths or behavior, bypass requests, changes to
+security controls, privileges, administration or protections, major decisions or commitments outside
+the assignment, irreversible loss of unique work, and owner-only access.
 Escalate through the Architect, who checks existing grants and permitted alternatives before
 asking the owner.
 
 Assign exactly one scoped Integration writer per task for Git, GitHub, and worktree writes. Prefer
-the checked-in `integration_worker`. If it is unavailable or cannot perform the operation, the
-Architect may explicitly name one `gpt-6.2-sol` worker with verified `high` effort and existing
-permissions as the substitute. Record the reason and the exact Architect handoff. Include the
-repository, worktree, intended writes, expected head and base, work state, and applicable review,
-check, approval, and merge eligibility evidence. Confirm that any outgoing writer has stopped
-before activating a substitute. Role transfer grants no additional permissions.
+the checked-in `integration_worker`. Reload a trusted checkout session and recheck a missing or stale
+profile. If it remains unavailable or cannot perform the operation, the Architect may explicitly
+name one `gpt-6.2-sol` worker with verified `high` effort and existing permissions as the substitute.
+Record the reason and the exact Architect handoff. Include the repository, worktree, intended
+writes, expected head and base, work state, and applicable review, check, approval, and merge
+eligibility evidence. Confirm that any outgoing writer has stopped before activating a substitute.
+Role transfer grants no additional permissions.
 
 The Architect reviews the actual diff and evidence before directing Integration to merge.
 Immediately before merging, Integration reads back the exact head and verifies that the pull
@@ -159,33 +163,33 @@ The assigned Integration writer owns Git and GitHub writes, verifies final chang
 and handles staging and pull request readback. The Architect reviews the diff and evidence.
 Other workers stay within their assigned research, implementation, review, or verification roles.
 
-## Multi-agent coordination
-
-- Delegate only bounded tasks with independently verifiable results.
-- Never run two writing agents in this checkout concurrently.
-- Run read-only review or verification after writing finishes.
-- The Architect reviews every diff and owns cross-repository API decisions.
-
 ## Agent roles and verification
 
-BoxFerry owns the Architect and worker-role definitions. Follow
-[BoxFerry's agent policy](https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#workers-and-subagents)
-when selecting agents. QuadletLens task assignments and the local permissions above govern
-checkout access, Git and GitHub writes, and external actions.
+Follow the [shared agent collaboration guide](docs/development/orca-agents.md) for role selection,
+runtime admission, team capacity, and handoffs. BoxFerry and the five Lens projects share one
+engineering workflow with project-specific tests and product boundaries. QuadletLens task
+assignments and the local permissions above govern checkout access, Git and GitHub writes, and
+external actions.
 
-- Delegate bounded tasks when independent work can usefully proceed in parallel. Define the shared
-  contract and explicit repository, checkout, and file ownership before delegation.
-- Use up to eight concurrent subagents plus the primary manager (nine agents in total), subject to
-  the session's actual runtime limit. Eight is a ceiling, not a target or eight distinct roles:
-  several subagents may use the same role for independent tasks. Reuse existing subagents for
-  related follow-up work. Do not create nested agents to evade the limit.
+Use the six approved profiles below with the local [Codex configuration](.codex/config.toml).
+
+- [`implementation_worker`](.codex/agents/implementation-worker.toml)
+- [`integration_worker`](.codex/agents/integration-worker.toml)
+- [`presentation_worker`](.codex/agents/presentation-worker.toml)
+- [`reviewer`](.codex/agents/reviewer.toml)
+- [`specification_researcher`](.codex/agents/specification-researcher.toml)
+- [`verifier`](.codex/agents/verifier.toml)
+
+Delegate only bounded tasks with independently verifiable results. Define the shared contract and
+explicit repository, checkout, and file ownership before delegation. The Architect reviews every
+diff and owns cross-repository API decisions.
+
 - Never run two writers in one checkout. Use separate assigned repositories or worktrees for
   concurrent implementation. Research and review remain read-only.
-- The reviewer checks the original requirements and independent expected results, not just agreement
-  between the implementation and its tests.
-- After writing finishes, the verifier runs the assigned checks and reports failures without
-  formatting or editing tracked files. Ordinary pull requests require the applicable changed-file
-  formatting, lint, and whitespace checks. Run local tests or full local CI only when assigned.
+- After writing finishes, the reviewer checks the original requirements and independent expected
+  results. The verifier runs the assigned checks and reports failures without formatting or
+  editing tracked files. Ordinary pull requests require the applicable changed-file formatting,
+  lint, and whitespace checks. Run local tests or full local CI only when assigned.
 - Run at most one complete gate or heavy runtime suite at a time across this workspace. Agent
   concurrency is not permission for competing builds.
 
