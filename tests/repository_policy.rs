@@ -564,34 +564,43 @@ fn hosted_application_contract_rejects_missing_duplicate_and_native_commands() -
 }
 
 #[test]
-fn issue_to_pr_workflow_requires_primary_ownership_and_the_complete_local_gate() -> Result<(), String> {
+fn issue_to_pr_workflow_requires_integration_ownership_and_changed_file_checks() -> Result<(), String> {
     for (path, required) in [
         (
             "AGENTS.md",
             &[
                 "## GitHub issue-to-PR workflow",
-                "Run `./scripts/check-all.sh`",
-                "hard gate against commit, push",
-                "primary agent owns Git and GitHub writes",
-                "Worker subagents",
-                "never execute the Git or GitHub",
-                "remains the primary agent's responsibility",
+                "Run applicable formatting, lint, and whitespace checks on the changed files",
+                "opening or updating an ordinary pull request",
+                "assigned Integration writer owns Git and GitHub writes",
+                "The Architect reviews the diff and evidence",
+                "Other workers stay within their assigned research, implementation, review, or verification roles",
             ][..],
         ),
         (
             "docs/development-environment.md",
             &[
                 "## Issue-to-PR contribution workflow",
-                "./scripts/check-all.sh",
-                "All steps must pass before the change is committed, pushed, or submitted",
-                "primary agent owns integration, Git and GitHub writes, and the final complete gate",
-                "Worker agents",
-                "never perform Git or GitHub writes",
-                "the primary agent's final responsibility",
+                "formatting, lint, and whitespace checks on the changed files",
+                "Local tests and full local CI are optional",
+                "assigned Integration writer owns Git and GitHub writes and verifies final changed-file evidence",
+                "Other workers stay within their assigned roles",
+            ][..],
+        ),
+        (
+            "docs/testing.md",
+            &[
+                "## Local validation before a pull request",
+                "Documentation-only changes, including `AGENTS.md`, can be checked with file-format tools and Git alone",
+                "The local planner, local tests, and full local CI are optional development tools",
+                "task-specific validation and release qualification requirements",
             ][..],
         ),
     ] {
-        let contents = read_repository_file(path)?;
+        let contents = read_repository_file(path)?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         for value in required {
             if !contents.contains(value) {
                 return Err(format!("{path} is missing `{value}`"));
@@ -624,17 +633,23 @@ fn standing_github_authorization_has_exact_workspace_and_merge_boundaries() -> R
             "- `Strukturpiloten/docker-lens`",
         ]
     );
+    let scope = scope.split_whitespace().collect::<Vec<_>>().join(" ");
     for required in [
-        "task-related Git and GitHub work only in these",
+        "standing authorization for assigned implementation and maintenance work",
         "Do not work on or modify any repository outside this explicit allowlist",
         "A newly discovered checkout is not implicitly",
-        "For user-requested work within this scope",
-        "merge verified task-related pull requests without asking for renewed",
-        "independently reviewed, and has every required check successful",
-        "never bypass branch protection or use an administrator",
-        "does not authorize releases, publication, deployment operations",
-        "merging release/publication/deployment pull requests",
-        "Subagents remain within their assigned task and",
+        "Routine work within an assignment needs no renewed owner approval",
+        "ordinary release preparation, and eligible ordinary protected merges",
+        "existing automatic website and documentation publication, including Pages",
+        "Explicit owner approval is required for deliberate product or container image releases",
+        "Escalate through the Architect",
+        "Assign exactly one scoped Integration writer per task for Git, GitHub, and worktree writes",
+        "Prefer the checked-in `integration_worker`",
+        "one `gpt-6.2-sol` worker with verified `high` effort and existing permissions",
+        "Record the reason and the exact Architect handoff",
+        "Role transfer grants no additional permissions",
+        "independently reviewed, that all required checks passed, and that all required approvals were granted",
+        "honor branch protection without an administrator override",
     ] {
         if !scope.contains(required) {
             return Err(format!("AGENTS.md authorization is missing `{required}`"));
@@ -2083,7 +2098,7 @@ fn agent_coordination_uses_canonical_definitions_and_local_verification() -> Res
         .collect::<Vec<_>>()
         .join(" ");
     for required in [
-        "(https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#agent-roles-and-verification)",
+        "(https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#workers-and-subagents)",
         "Define the shared contract and explicit repository, checkout, and file ownership before delegation",
         "up to eight concurrent subagents plus the primary manager (nine agents in total)",
         "Eight is a ceiling, not a target or eight distinct roles",
@@ -2091,7 +2106,8 @@ fn agent_coordination_uses_canonical_definitions_and_local_verification() -> Res
         "Do not create nested agents to evade the limit",
         "Never run two writers in one checkout",
         "The reviewer checks the original requirements and independent expected results",
-        "the verifier runs `./scripts/check-all.sh --check`",
+        "the verifier runs the assigned checks and reports failures without formatting or editing tracked files",
+        "Run local tests or full local CI only when assigned",
         "Run at most one complete gate or heavy runtime suite at a time",
     ] {
         assert!(instructions.contains(required), "missing agent policy: {required}");

@@ -1,8 +1,8 @@
 # Development environment
 
-The supported VS Code setup is the repository Dev Container. Open the checkout and run
-**Dev Containers: Reopen in Container**. The default container is unprivileged and supports normal
-library, documentation, and repository-policy work.
+The supported VS Code setup for library development is the repository Dev Container. Open the
+checkout and run **Dev Containers: Reopen in Container**. The default container is unprivileged and
+supports normal library, documentation, and repository-policy work.
 
 ## Sources of truth
 
@@ -20,7 +20,7 @@ Do not repeat tool versions in prose. Renovate proposes updates to the checked c
 
 ## Daily workflow
 
-Run the complete deterministic gate with:
+For optional complete local validation, run:
 
 ```console
 ./scripts/check-all.sh
@@ -39,8 +39,8 @@ cargo ci-test
 cargo ci-doc
 ```
 
-The VS Code complete task runs this gate. Planning and change-aware tasks delegate through
-`scripts/shared-ci.py`; they are development feedback. The shared manifest and repository policy
+The VS Code complete task runs the same suite. Planning and change-aware tasks delegate through
+`scripts/shared-ci.py` for optional development feedback. The shared manifest and repository policy
 retain one implementation for local and hosted selection, typed Python checks and tool ownership.
 File checks run Prettier and markdownlint-cli2 from the selected immutable automation source.
 The producer owns their npm manifest, lock and package integrity; this repository owns file
@@ -95,16 +95,15 @@ See [Testing](testing.md) before selecting a tier.
 ## Issue-to-PR contribution workflow
 
 Coding agents follow the issue-to-PR procedure in [`AGENTS.md`](../AGENTS.md). Human contributors
-use the same essential gate: start from synchronized `main`, keep one focused change, run
-`./scripts/check-all.sh`, review the staged diff, and submit a linked pull request.
+start from synchronized `main`, keep one focused change, review the staged diff, and submit a
+linked pull request.
 
-All steps must pass before the change is committed, pushed, or submitted as a pull request. A file
-change after a successful complete gate requires running the gate again.
+Before committing, pushing, or opening or updating an ordinary pull request, run the applicable
+[formatting, lint, and whitespace checks on the changed files](testing.md#local-validation-before-a-pull-request).
+Repeat the applicable checks after edits. Local tests and full local CI are optional.
 
-The primary agent owns integration, Git and GitHub writes, and the final complete gate.
-Worker agents may perform bounded implementation, research, review, or non-mutating verification,
-but they never perform Git or GitHub writes. Formatting can change repository files, so the
-complete check remains the primary agent's final responsibility.
+The Architect reviews the diff and evidence. The assigned Integration writer owns Git and GitHub
+writes and verifies final changed-file evidence. Other workers stay within their assigned roles.
 
 ## Update the container
 
@@ -129,11 +128,11 @@ and cleanup before treating its result as evidence.
 The [QuadletLens agent instructions](../AGENTS.md#agent-roles-and-verification) link to BoxFerry's
 canonical agent definitions and describe the local coordination and verification rules.
 
-Use `./scripts/check-all.sh --check` to run the complete gate without formatting repository-owned
-files. The default command (or `--fix`) still formats first. Both modes run the same validation;
-ignored caches and build artifacts may change. Verifiers report failures without fixing files,
-and the primary agent owns the final complete gate and task-related merges within the standing
-authorization in [`AGENTS.md`](../AGENTS.md).
+Verifiers run assigned checks in check mode and report failures without fixing files. When the
+complete local suite is assigned, use `./scripts/check-all.sh --check`. The default command (or
+`--fix`) formats first. Both modes run the same validation and may update ignored caches and build
+artifacts. Integration handles eligible protected merges after the Architect reviews the diff
+and evidence, following the [standing authorization](../AGENTS.md#workspace-scope-and-standing-github-authorization).
 
 The shell-runner regression tests target the Linux Dev Container gate. macOS client compatibility
 has no CI validation lane.
