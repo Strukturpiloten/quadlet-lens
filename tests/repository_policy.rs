@@ -631,6 +631,8 @@ fn standing_github_authorization_has_exact_workspace_and_merge_boundaries() -> R
             "- `Strukturpiloten/quadlet-lens`",
             "- `Strukturpiloten/boxferry-website`",
             "- `Strukturpiloten/docker-lens`",
+            "- `Strukturpiloten/kubernetes-lens`",
+            "- `Strukturpiloten/containers`",
         ]
     );
     let scope = scope.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2098,51 +2100,143 @@ fn agent_coordination_uses_canonical_definitions_and_local_verification() -> Res
         .collect::<Vec<_>>()
         .join(" ");
     for required in [
-        "(https://github.com/Strukturpiloten/boxferry/blob/main/AGENTS.md#workers-and-subagents)",
+        "[shared agent collaboration guide](docs/development/orca-agents.md)",
+        "[Codex configuration](.codex/config.toml)",
+        "the five Lens projects share one engineering workflow with project-specific tests and product boundaries",
         "Define the shared contract and explicit repository, checkout, and file ownership before delegation",
-        "up to eight concurrent subagents plus the primary manager (nine agents in total)",
-        "Eight is a ceiling, not a target or eight distinct roles",
-        "Reuse existing subagents for related follow-up work",
-        "Do not create nested agents to evade the limit",
         "Never run two writers in one checkout",
-        "The reviewer checks the original requirements and independent expected results",
-        "the verifier runs the assigned checks and reports failures without formatting or editing tracked files",
+        "the reviewer checks the original requirements and independent expected results",
+        "The verifier runs the assigned checks and reports failures without formatting or editing tracked files",
         "Run local tests or full local CI only when assigned",
         "Run at most one complete gate or heavy runtime suite at a time",
     ] {
         assert!(instructions.contains(required), "missing agent policy: {required}");
     }
-    assert!(!instructions.contains("up to nine concurrent subagents"));
+    for stale in [
+        "AGENTS.md#workers-and-subagents",
+        "eight concurrent subagents",
+        "nine concurrent subagents",
+        "nine agents in total",
+    ] {
+        assert!(!instructions.contains(stale), "stale agent policy: {stale}");
+    }
+
+    let guide = read_repository_file("docs/development/orca-agents.md")?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for required in [
+        "four worker slots across all eight projects, including nested workers and reservations",
+        "The architect is outside that cap. Honor tighter runtime limits.",
+        "Subagents cannot delegate.",
+        "runtime.source == \"admitted\"",
+        "Verify the actual admitted model and effort of the active chat",
+    ] {
+        assert!(guide.contains(required), "missing shared agent policy: {required}");
+    }
     Ok(())
 }
 
 #[test]
-fn checkout_keeps_agent_definitions_in_boxferry() -> Result<(), Box<dyn std::error::Error>> {
+fn checkout_has_the_six_approved_agent_profiles() -> Result<(), Box<dyn std::error::Error>> {
+    let expected = [
+        (
+            "implementation-worker.toml",
+            "implementation_worker",
+            "gpt-6.2-sol",
+            "high",
+            "workspace-write",
+        ),
+        (
+            "integration-worker.toml",
+            "integration_worker",
+            "gpt-6.2-sol",
+            "high",
+            "workspace-write",
+        ),
+        (
+            "presentation-worker.toml",
+            "presentation_worker",
+            "gpt-6.1-terra",
+            "medium",
+            "workspace-write",
+        ),
+        ("reviewer.toml", "reviewer", "gpt-6.2-sol", "high", "read-only"),
+        (
+            "specification-researcher.toml",
+            "specification_researcher",
+            "gpt-6.2-sol",
+            "high",
+            "read-only",
+        ),
+        ("verifier.toml", "verifier", "gpt-6-luna", "medium", "workspace-write"),
+    ];
     let root = repository_root();
-    let roles = root.join(".codex/agents");
-    if roles.try_exists()? {
-        for entry in fs::read_dir(roles)? {
-            let path = entry?.path();
-            assert!(
-                path.extension().is_none_or(|extension| extension != "toml"),
-                "worker role belongs in BoxFerry: {}",
-                path.display()
+    let directory = root.join(".codex/agents");
+    let mut paths = BTreeSet::new();
+    for entry in fs::read_dir(&directory)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "toml") {
+            paths.insert(path);
+        }
+    }
+    assert_eq!(
+        paths,
+        expected
+            .iter()
+            .map(|(filename, ..)| directory.join(filename))
+            .collect::<BTreeSet<_>>()
+    );
+
+    let guidance = read_repository_file("AGENTS.md")?;
+    for (filename, name, model, effort, sandbox) in expected {
+        let link = format!("[`{name}`](.codex/agents/{filename})");
+        assert!(guidance.contains(&link), "missing approved profile link: {link}");
+        let role: toml::Value = toml::from_str(&fs::read_to_string(directory.join(filename))?)?;
+        for (key, value) in [
+            ("name", name),
+            ("model", model),
+            ("model_reasoning_effort", effort),
+            ("sandbox_mode", sandbox),
+        ] {
+            assert_eq!(
+                role.get(key).and_then(toml::Value::as_str),
+                Some(value),
+                "{filename}: {key}"
             );
         }
+        assert!(
+            role.get("developer_instructions")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|instructions| !instructions.trim().is_empty()),
+            "{filename} must define developer instructions"
+        );
     }
 
-    let config = root.join(".codex/config.toml");
-    if config.try_exists()? {
-        let config: toml::Value = toml::from_str(&fs::read_to_string(config)?)?;
-        for key in ["model", "model_reasoning_effort"] {
-            assert!(config.get(key).is_none(), "primary setting {key} belongs in BoxFerry");
-        }
-        if let Some(agents) = config.get("agents") {
-            for key in ["default_subagent_model", "default_subagent_reasoning_effort"] {
-                assert!(agents.get(key).is_none(), "worker default {key} belongs in BoxFerry");
-            }
-        }
-    }
+    let config: toml::Value = toml::from_str(&fs::read_to_string(root.join(".codex/config.toml"))?)?;
+    assert_eq!(config.get("model").and_then(toml::Value::as_str), Some("gpt-6.2-sol"));
+    assert_eq!(
+        config.get("model_reasoning_effort").and_then(toml::Value::as_str),
+        Some("medium")
+    );
+    let agents = config.get("agents").ok_or(".codex/config.toml is missing [agents]")?;
+    assert_eq!(agents.get("enabled").and_then(toml::Value::as_bool), Some(true));
+    assert_eq!(
+        agents
+            .get("max_concurrent_threads_per_session")
+            .and_then(toml::Value::as_integer),
+        Some(4)
+    );
+    assert_eq!(
+        agents.get("default_subagent_model").and_then(toml::Value::as_str),
+        Some("gpt-6.2-sol")
+    );
+    assert_eq!(
+        agents
+            .get("default_subagent_reasoning_effort")
+            .and_then(toml::Value::as_str),
+        Some("medium")
+    );
     Ok(())
 }
 
