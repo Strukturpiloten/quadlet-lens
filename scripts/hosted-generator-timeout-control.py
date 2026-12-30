@@ -94,13 +94,15 @@ def cleanup(held, deadline, reap):
     raise ValueError("probe cleanup incomplete")
 
 
-def run(prefix):
+def run(prefix, diagnostic):
     if prefix != PREFIX or os.getuid() != 0 or os.geteuid() != 0:
         raise ValueError("closed root probe only")
     # This controller creates only the fixed timeout tree. Adoption permits
     # actual waitpid SIGKILL evidence for the worker and its descendant.
+    diagnostic["stage"] = "subreaper"
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
         raise OSError("subreaper unavailable")
+    diagnostic["stage"] = "setup"
     started = time.monotonic()
     deadline = started + 5.5
     observation_deadline = started + 4.0  # Reserve 1.5s for exact failure cleanup/reaping.
@@ -129,6 +131,7 @@ def run(prefix):
             process.poll()
 
     try:
+        diagnostic["stage"] = "inner-launch"
         process = subprocess.Popen(
             [
                 *prefix,
@@ -144,38 +147,53 @@ def run(prefix):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
+        diagnostic["stage"] = "process-custody"
         remember(held, process.pid)
         assert process.stdout is not None
         os.set_blocking(process.stdout.fileno(), False)
         raw = bytearray()
         observed = None
+        diagnostic["stage"] = "observation"
         while time.monotonic() < observation_deadline:
             if cancelled:
+                diagnostic["stage"] = "cancelled"
                 raise ValueError("probe cancelled")
             collect(held, os.getpid())
             if select.select([process.stdout], [], [], 0.01)[0]:
                 raw.extend(os.read(process.stdout.fileno(), 4097 - len(raw)))
                 if len(raw) > 4096:
+                    diagnostic["stage"] = "worker-report"
                     raise ValueError("probe output exceeded bound")
                 if observed is None and b"\n" in raw:
+                    diagnostic["stage"] = "worker-report"
                     observed = json.loads(raw)
+                    diagnostic["stage"] = "process-custody"
                     collect(held, os.getpid())
+                    diagnostic["stage"] = "worker-report"
                     if set(observed) != {"uid", "worker", "child"} or observed["uid"] != 0:
                         raise ValueError("probe identity unavailable")
+                    diagnostic["stage"] = "process-custody"
                     for pid, start in (observed["worker"], observed["child"]):
                         if pid not in held or held[pid][0] != start:
                             raise ValueError("probe custody unavailable")
+                    diagnostic["stage"] = "observation"
             reap()
             if process.returncode is not None and not children(os.getpid()):
                 break
         elapsed = time.monotonic() - started
-        if (
-            observed is None
-            or cancelled
-            or not 2.5 <= elapsed < 4.0
-            or process.returncode not in (137, -signal.SIGKILL)
-        ):
+        if observed is None:
+            diagnostic["stage"] = "worker-report"
             raise ValueError("root timeout result unavailable")
+        if cancelled:
+            diagnostic["stage"] = "cancelled"
+            raise ValueError("root timeout result unavailable")
+        if not 2.5 <= elapsed < 4.0:
+            diagnostic["stage"] = "elapsed-window"
+            raise ValueError("root timeout result unavailable")
+        if process.returncode not in (137, -signal.SIGKILL):
+            diagnostic["stage"] = "inner-exit"
+            raise ValueError("root timeout result unavailable")
+        diagnostic["stage"] = "descendant-reap"
         for pid, _start in (observed["worker"], observed["child"]):
             status = reaped.get(pid)
             if (
@@ -184,10 +202,12 @@ def run(prefix):
                 or os.WTERMSIG(status) != signal.SIGKILL
             ):
                 raise ValueError("root descendant SIGKILL/reaping unavailable")
+        diagnostic["stage"] = "residual-process"
         if any(
             not select.select([descriptor], [], [], 0)[0] for _start, descriptor in held.values()
         ):
             raise ValueError("root probe process remains")
+        diagnostic["stage"] = "final-cleanup"
         return {
             "schema": 1,
             "result": "passed",
@@ -196,6 +216,7 @@ def run(prefix):
             "elapsed_ms": round(elapsed * 1000),
         }
     finally:
+        diagnostic["cleanup"] = "failed"
         try:
             cleanup(held, deadline, reap)
         finally:
@@ -203,11 +224,32 @@ def run(prefix):
                 process.stdout.close()
             for _start, descriptor in held.values():
                 os.close(descriptor)
+        diagnostic["cleanup"] = "passed"
+
+
+def write_failure_line(fd: int, line: bytes) -> None:
+    # Leave no buffered output for interpreter shutdown, even on a broken pipe.
+    try:
+        os.write(fd, line)
+    except OSError:
+        pass
+
+
+def main(prefix):
+    diagnostic = {"stage": "root-identity", "cleanup": "not-started"}
+    try:
+        evidence = run(prefix, diagnostic)
+        diagnostic["stage"] = "proof-emission"
+        proof = (json.dumps(evidence, sort_keys=True) + "\n").encode("ascii")
+        if os.write(1, proof) != len(proof):
+            raise OSError("incomplete root timeout proof write")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        write_failure_line(2, b"root timeout self-control failed\n")
+        record = f"quadlet-root-timeout {diagnostic['stage']} {diagnostic['cleanup']}\n"
+        write_failure_line(1, record.encode("ascii"))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        print(json.dumps(run(sys.argv[1:]), sort_keys=True), flush=True)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        print("root timeout self-control failed", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main(sys.argv[1:]))

@@ -140,6 +140,7 @@ and no workload starts. A successful source/configuration review is not a passin
 Hosted setup must pass its fixed root timeout self-control before writing evidence; failure,
 cancellation or residual state refuses it. Ordinary tests mock sudo. See
 [ADR 0020](decisions/0020-podman-only-generator-outer-engine.md) for clock, custody and cleanup.
+Exit 1 may report the controller stage and cleanup status for diagnosis only.
 
 Source-backed releases also require Git. Go runs inside the pinned builder.
 
