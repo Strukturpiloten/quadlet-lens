@@ -189,6 +189,16 @@ def run(prefix, diagnostic):
             raise ValueError("root timeout result unavailable")
         if not 2.5 <= elapsed < 4.0:
             diagnostic["stage"] = "elapsed-window"
+            direction = "early" if elapsed < 2.5 else "late"
+            # Cleanup may reap the wrapper. Report only the cached status at refusal.
+            status = {
+                None: "pending",
+                0: "exit0",
+                124: "exit124",
+                137: "exit137",
+                -signal.SIGKILL: "sigkill",
+            }.get(process.returncode, "other")
+            diagnostic["timing"] = f" {direction} {status}"
             raise ValueError("root timeout result unavailable")
         if process.returncode not in (137, -signal.SIGKILL):
             diagnostic["stage"] = "inner-exit"
@@ -245,7 +255,10 @@ def main(prefix):
             raise OSError("incomplete root timeout proof write")
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         write_failure_line(2, b"root timeout self-control failed\n")
-        record = f"quadlet-root-timeout {diagnostic['stage']} {diagnostic['cleanup']}\n"
+        record = (
+            f"quadlet-root-timeout {diagnostic['stage']} {diagnostic['cleanup']}"
+            f"{diagnostic.get('timing', '')}\n"
+        )
         write_failure_line(1, record.encode("ascii"))
         return 1
     return 0

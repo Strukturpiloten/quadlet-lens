@@ -332,6 +332,42 @@ class HostedPodmanTests(unittest.TestCase):
                 b"quadlet-root-timeout proof-emission passed\n",
                 "command exited 1 (controller stage proof-emission, cleanup passed)",
             ),
+            (
+                1,
+                b"quadlet-root-timeout elapsed-window passed early exit124\n",
+                "command exited 1 (controller stage elapsed-window, cleanup passed, "
+                "elapsed early, inner wrapper exit124)",
+            ),
+            (
+                1,
+                b"quadlet-root-timeout elapsed-window failed late pending\n",
+                "command exited 1 (controller stage elapsed-window, cleanup failed, "
+                "elapsed late, inner wrapper pending)",
+            ),
+            (1, b"quadlet-root-timeout elapsed-window passed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout elapsed-window passed early pending\n", "command exited 1"),
+            (1, b"quadlet-root-timeout elapsed-window passed early private\n", "command exited 1"),
+            (
+                1,
+                b"quadlet-root-timeout elapsed-window passed private exit124\n",
+                "command exited 1",
+            ),
+            (
+                1,
+                b"quadlet-root-timeout elapsed-window not-started late pending\n",
+                "command exited 1",
+            ),
+            (1, b"quadlet-root-timeout descendant-reap passed late pending\n", "command exited 1"),
+            (
+                124,
+                b"quadlet-root-timeout elapsed-window passed late pending\n",
+                "command exited 124",
+            ),
+            (
+                0,
+                b"quadlet-root-timeout elapsed-window passed early exit124\n",
+                "invalid or missing data",
+            ),
             (1, b"quadlet-root-timeout root-identity passed\n", "command exited 1"),
             (1, b"quadlet-root-timeout subreaper passed\n", "command exited 1"),
             (1, b"quadlet-root-timeout setup failed\n", "command exited 1"),
@@ -375,7 +411,7 @@ class HostedPodmanTests(unittest.TestCase):
                     diagnostics.getvalue(),
                     f"hosted Podman preparation failed at verify root timeout control: {expected}\n",
                 )
-                self.assertLessEqual(len(diagnostics.getvalue()), 160)
+                self.assertLessEqual(len(diagnostics.getvalue()), 180)
                 self.assertFalse(destination.exists())
                 process.stdout.close.assert_called_once()
                 process.wait.assert_not_called()
@@ -477,6 +513,9 @@ class HostedPodmanTests(unittest.TestCase):
         fail_cleanup=False,
         child_signal=signal.SIGKILL,
         before_write=None,
+        wrapper_status=-signal.SIGKILL,
+        clock_step=0.05,
+        launch_delay=0.0,
     ):
         # Independent fake kernel/process observations. No sudo, prctl, pidfd,
         # signal, fork, /proc read or process launch is actually performed.
@@ -495,13 +534,17 @@ class HostedPodmanTests(unittest.TestCase):
 
         def clock():
             value = state["clock"]
-            state["clock"] += 0.05
+            state["clock"] += clock_step
             if cancel_at is not None and value >= cancel_at and not state["cancelled"]:
                 state["cancelled"] = True
                 handlers[signal.SIGTERM](signal.SIGTERM, None)
-            if exit_at is not None and value >= exit_at:
+            if exit_at is not None and value >= exit_at + launch_delay:
                 live.clear()
             return value
+
+        def spawn(*_args, **_kwargs):
+            state["clock"] += launch_delay
+            return process
 
         def descendants(pid):
             if pid == 100:
@@ -536,7 +579,7 @@ class HostedPodmanTests(unittest.TestCase):
 
         def poll():
             if 200 not in live:
-                process.returncode = -signal.SIGKILL
+                process.returncode = wrapper_status
                 reaped.add(200)
             return process.returncode
 
@@ -570,7 +613,7 @@ class HostedPodmanTests(unittest.TestCase):
             mock.patch.object(CONTROL.signal, "pidfd_send_signal", side_effect=send),
             mock.patch.object(CONTROL.time, "monotonic", side_effect=clock),
             mock.patch.object(CONTROL.time, "sleep"),
-            mock.patch.object(CONTROL.subprocess, "Popen", return_value=process),
+            mock.patch.object(CONTROL.subprocess, "Popen", side_effect=spawn),
             mock.patch.object(CONTROL, "cleanup", side_effect=cleanup),
         ):
             library.return_value.prctl.return_value = 0
@@ -608,9 +651,45 @@ class HostedPodmanTests(unittest.TestCase):
             self.model_inner_timeout(),
             (
                 1,
-                "quadlet-root-timeout elapsed-window passed\n",
+                "quadlet-root-timeout elapsed-window passed late pending\n",
                 "root timeout self-control failed\n",
             ),
+        )
+
+    def test_controller_elapsed_window_keeps_boundaries_and_pre_cleanup_status(self):
+        cases = (
+            (2.25, 137, "early exit137"),
+            (1.0, 124, "early exit124"),
+            (1.0, 0, "early exit0"),
+            (1.0, 77, "early other"),
+            (3.875, -signal.SIGKILL, "late sigkill"),
+        )
+        for exit_at, wrapper_status, expected in cases:
+            with self.subTest(exit_at=exit_at, wrapper_status=wrapper_status):
+                self.assertEqual(
+                    self.model_inner_timeout(
+                        exit_at=exit_at, wrapper_status=wrapper_status, clock_step=0.125
+                    ),
+                    (
+                        1,
+                        f"quadlet-root-timeout elapsed-window passed {expected}\n",
+                        "root timeout self-control failed\n",
+                    ),
+                )
+        status, output, errors = self.model_inner_timeout(exit_at=2.375, clock_step=0.125)
+        self.assertEqual((status, errors), (0, ""))
+        self.assertEqual(json.loads(output)["elapsed_ms"], 2500)
+        self.assertEqual(
+            self.model_inner_timeout(exit_at=3.0, clock_step=0.125, launch_delay=1.0),
+            (
+                1,
+                "quadlet-root-timeout elapsed-window passed late pending\n",
+                "root timeout self-control failed\n",
+            ),
+        )
+        self.assertEqual(
+            self.model_inner_timeout(exit_at=3.0, wrapper_status=124, clock_step=0.125),
+            (1, "quadlet-root-timeout inner-exit passed\n", "root timeout self-control failed\n"),
         )
 
     def test_late_cancel_fails_and_reaps_inside_the_original_deadline(self):
@@ -624,7 +703,7 @@ class HostedPodmanTests(unittest.TestCase):
             self.model_inner_timeout(fail_cleanup=True),
             (
                 1,
-                "quadlet-root-timeout elapsed-window failed\n",
+                "quadlet-root-timeout elapsed-window failed late pending\n",
                 "root timeout self-control failed\n",
             ),
         )
@@ -647,7 +726,7 @@ class HostedPodmanTests(unittest.TestCase):
             write_error.call_args_list,
             [
                 mock.call(2, b"root timeout self-control failed\n"),
-                mock.call(1, b"quadlet-root-timeout elapsed-window passed\n"),
+                mock.call(1, b"quadlet-root-timeout elapsed-window passed late pending\n"),
             ],
         )
         stream.write.assert_not_called()

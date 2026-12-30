@@ -29,8 +29,10 @@ class PreparationFailed(Exception):
 ROOT_TIMEOUT_FAILURE = re.compile(
     rb"quadlet-root-timeout (?:"
     rb"(?:root-identity|subreaper|setup) not-started|"
-    rb"(?:inner-launch|process-custody|observation|worker-report|cancelled|elapsed-window|"
+    rb"(?:inner-launch|process-custody|observation|worker-report|cancelled|"
     rb"inner-exit|descendant-reap|residual-process) (?:failed|passed)|"
+    rb"elapsed-window (?:failed|passed) "
+    rb"(?:late pending|(?:early|late) (?:exit0|exit124|exit137|sigkill|other))|"
     rb"final-cleanup failed|proof-emission passed)\n"
 )
 
@@ -143,8 +145,11 @@ def native_timeout_control() -> dict:
         status = process.returncode
         if status is not None and status != 0:
             if status == 1 and len(raw) <= 64 and ROOT_TIMEOUT_FAILURE.fullmatch(raw):
-                _, stage, cleanup = raw.decode("ascii").split()
-                raise Rejected(f"command exited 1 (controller stage {stage}, cleanup {cleanup})")
+                _, stage, cleanup, *timing = raw.decode("ascii").split()
+                detail = f", elapsed {timing[0]}, inner wrapper {timing[1]}" if timing else ""
+                raise Rejected(
+                    f"command exited 1 (controller stage {stage}, cleanup {cleanup}{detail})"
+                )
             raise subprocess.CalledProcessError(status, "root timeout control")
         require(status == 0 and len(raw) <= 4096, "invalid root timeout control output")
         actual = json.loads(raw)
