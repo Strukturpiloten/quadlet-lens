@@ -25,6 +25,16 @@ class PreparationFailed(Exception):
     """A preparation stage and a cause safe for hosted logs."""
 
 
+# Only accept stage/cleanup pairs consistent with the controller's execution order.
+ROOT_TIMEOUT_FAILURE = re.compile(
+    rb"quadlet-root-timeout (?:"
+    rb"(?:root-identity|subreaper|setup) not-started|"
+    rb"(?:inner-launch|process-custody|observation|worker-report|cancelled|elapsed-window|"
+    rb"inner-exit|descendant-reap|residual-process) (?:failed|passed)|"
+    rb"final-cleanup failed|proof-emission passed)\n"
+)
+
+
 def require(value: bool, message: str) -> None:
     if not value:
         raise Rejected(message)
@@ -132,6 +142,9 @@ def native_timeout_control() -> dict:
         require(time.monotonic() < deadline, "root timeout control exceeded its deadline")
         status = process.returncode
         if status is not None and status != 0:
+            if status == 1 and len(raw) <= 64 and ROOT_TIMEOUT_FAILURE.fullmatch(raw):
+                _, stage, cleanup = raw.decode("ascii").split()
+                raise Rejected(f"command exited 1 (controller stage {stage}, cleanup {cleanup})")
             raise subprocess.CalledProcessError(status, "root timeout control")
         require(status == 0 and len(raw) <= 4096, "invalid root timeout control output")
         actual = json.loads(raw)

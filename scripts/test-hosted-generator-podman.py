@@ -12,6 +12,7 @@ import pathlib
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -312,32 +313,72 @@ class HostedPodmanTests(unittest.TestCase):
 
     def test_failed_native_probe_never_publishes_prerequisite_evidence(self):
         destination = self.preparation_destination()
-        process = mock.Mock(returncode=1)
-        process.communicate.return_value = (b"fixture-private-output", None)
-        process.poll.return_value = 1
-        with (
-            mock.patch.object(pathlib.Path, "is_file", return_value=True),
-            mock.patch.object(HOSTED, "hosted_environment"),
-            mock.patch.object(HOSTED.signal, "signal"),
-            mock.patch.object(HOSTED.subprocess, "Popen", return_value=process),
-            mock.patch.object(
-                HOSTED.subprocess,
-                "run",
-                side_effect=[
-                    subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
-                    subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
-                ],
+        record = b"quadlet-root-timeout descendant-reap passed\n"
+        proof = (json.dumps(MOCK_TIMEOUT, sort_keys=True) + "\n").encode("ascii")
+        cases = (
+            (1, record, "command exited 1 (controller stage descendant-reap, cleanup passed)"),
+            (
+                1,
+                b"quadlet-root-timeout root-identity not-started\n",
+                "command exited 1 (controller stage root-identity, cleanup not-started)",
             ),
-            redirect_stderr(io.StringIO()) as diagnostics,
-        ):
-            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
-        self.assertEqual(
-            diagnostics.getvalue(),
-            "hosted Podman preparation failed at verify root timeout control: command exited 1\n",
+            (
+                1,
+                b"quadlet-root-timeout final-cleanup failed\n",
+                "command exited 1 (controller stage final-cleanup, cleanup failed)",
+            ),
+            (
+                1,
+                b"quadlet-root-timeout proof-emission passed\n",
+                "command exited 1 (controller stage proof-emission, cleanup passed)",
+            ),
+            (1, b"quadlet-root-timeout root-identity passed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout subreaper passed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout setup failed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout descendant-reap not-started\n", "command exited 1"),
+            (1, b"quadlet-root-timeout final-cleanup passed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout proof-emission failed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout complete passed\n", "command exited 1"),
+            (1, b"fixture-private-output", "command exited 1"),
+            (1, b"quadlet-root-timeout private-stage passed\n", "command exited 1"),
+            (1, b"quadlet-root-timeout descendant-reap private-cleanup\n", "command exited 1"),
+            (1, record + b"y", "command exited 1"),
+            (1, record * 1024, "command exited 1"),
+            (124, record, "command exited 124"),
+            (1, proof, "command exited 1"),
+            (0, record, "invalid or missing data"),
+            (0, proof + record, "invalid or missing data"),
         )
-        self.assertFalse(destination.exists())
-        process.stdout.close.assert_called_once()
-        process.wait.assert_not_called()
+        for status, raw, expected in cases:
+            process = mock.Mock(returncode=status)
+            process.communicate.return_value = (raw, b"fixture-private-stderr")
+            process.poll.return_value = status
+            with (
+                self.subTest(status=status, expected=expected),
+                mock.patch.object(pathlib.Path, "is_file", return_value=True),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(HOSTED.signal, "signal"),
+                mock.patch.object(HOSTED.subprocess, "Popen", return_value=process) as spawn,
+                mock.patch.object(
+                    HOSTED.subprocess,
+                    "run",
+                    side_effect=[
+                        subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
+                        subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
+                    ],
+                ),
+                redirect_stderr(io.StringIO()) as diagnostics,
+            ):
+                self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+                self.assertEqual(spawn.call_args.kwargs["stderr"], subprocess.DEVNULL)
+                self.assertEqual(
+                    diagnostics.getvalue(),
+                    f"hosted Podman preparation failed at verify root timeout control: {expected}\n",
+                )
+                self.assertLessEqual(len(diagnostics.getvalue()), 160)
+                self.assertFalse(destination.exists())
+                process.stdout.close.assert_called_once()
+                process.wait.assert_not_called()
 
     def test_prepare_refuses_unreadable_host_identity_without_disclosing_path(self):
         with (
@@ -393,13 +434,64 @@ class HostedPodmanTests(unittest.TestCase):
             CONTROL.collect(held, 100)
         self.assertEqual(held, {})
 
-    def model_ineffective_inner_timeout(self, cancel_at=None):
+    def test_controller_refusal_reports_only_fixed_labels(self):
+        with (
+            mock.patch.object(CONTROL.subprocess, "Popen") as spawn,
+            mock.patch.object(
+                CONTROL.os, "write", side_effect=lambda _fd, line: len(line)
+            ) as write,
+        ):
+            self.assertEqual(CONTROL.main(["fixture-private-argument"]), 1)
+        self.assertEqual(
+            write.call_args_list,
+            [
+                mock.call(2, b"root timeout self-control failed\n"),
+                mock.call(1, b"quadlet-root-timeout root-identity not-started\n"),
+            ],
+        )
+        spawn.assert_not_called()
+
+    def test_controller_refusal_with_closed_stdout_pipe_exits_one(self):
+        controller = pathlib.Path(__file__).with_name("hosted-generator-timeout-control.py")
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            # The invalid prefix exits before any UID, subreaper or subprocess check.
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", str(controller), "fixture-private-argument"],
+                stdin=subprocess.DEVNULL,
+                stdout=writer,
+                stderr=subprocess.PIPE,
+                timeout=5,
+            )
+        finally:
+            os.close(writer)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, b"root timeout self-control failed\n")
+
+    def model_inner_timeout(
+        self,
+        *,
+        cancel_at=None,
+        exit_at=None,
+        fail_cleanup=False,
+        child_signal=signal.SIGKILL,
+        before_write=None,
+    ):
         # Independent fake kernel/process observations. No sudo, prctl, pidfd,
         # signal, fork, /proc read or process launch is actually performed.
         live, reaped, killed, handlers = {200, 201, 202}, set(), [], {}
         state = {"clock": 0.0, "read": False, "cancelled": False}
         process = mock.Mock(pid=200, returncode=None)
         process.stdout.fileno.return_value = 55
+        output = {1: io.BytesIO(), 2: io.BytesIO()}
+
+        def write(fd, data):
+            self.assertEqual(reaped, {200, 201, 202})
+            process.stdout.close.assert_called_once()
+            if before_write is not None:
+                before_write(fd, data)
+            return output[fd].write(data)
 
         def clock():
             value = state["clock"]
@@ -407,6 +499,8 @@ class HostedPodmanTests(unittest.TestCase):
             if cancel_at is not None and value >= cancel_at and not state["cancelled"]:
                 state["cancelled"] = True
                 handlers[signal.SIGTERM](signal.SIGTERM, None)
+            if exit_at is not None and value >= exit_at:
+                live.clear()
             return value
 
         def descendants(pid):
@@ -438,7 +532,7 @@ class HostedPodmanTests(unittest.TestCase):
             if pid in live or pid in reaped:
                 raise ChildProcessError
             reaped.add(pid)
-            return pid, signal.SIGKILL
+            return pid, child_signal if pid == 202 else signal.SIGKILL
 
         def poll():
             if 200 not in live:
@@ -447,6 +541,13 @@ class HostedPodmanTests(unittest.TestCase):
             return process.returncode
 
         process.poll.side_effect = poll
+        original_cleanup = CONTROL.cleanup
+
+        def cleanup(*args):
+            original_cleanup(*args)
+            if fail_cleanup:
+                raise OSError("fixture-private-cleanup")
+
         with (
             mock.patch.object(CONTROL.ctypes, "CDLL") as library,
             mock.patch.object(CONTROL.os, "getuid", return_value=0),
@@ -456,6 +557,7 @@ class HostedPodmanTests(unittest.TestCase):
             mock.patch.object(CONTROL.os, "close"),
             mock.patch.object(CONTROL.os, "set_blocking"),
             mock.patch.object(CONTROL.os, "read", side_effect=read),
+            mock.patch.object(CONTROL.os, "write", side_effect=write),
             mock.patch.object(CONTROL.os, "waitpid", side_effect=wait),
             mock.patch.object(CONTROL, "identity", side_effect=lambda pid: pid * 10),
             mock.patch.object(CONTROL, "children", side_effect=descendants),
@@ -469,21 +571,120 @@ class HostedPodmanTests(unittest.TestCase):
             mock.patch.object(CONTROL.time, "monotonic", side_effect=clock),
             mock.patch.object(CONTROL.time, "sleep"),
             mock.patch.object(CONTROL.subprocess, "Popen", return_value=process),
+            mock.patch.object(CONTROL, "cleanup", side_effect=cleanup),
         ):
             library.return_value.prctl.return_value = 0
-            with self.assertRaises(ValueError):
-                CONTROL.run(CONTROL.PREFIX)
-        self.assertEqual({fd for fd, _when in killed}, {1200, 1201, 1202})
+            status = CONTROL.main(CONTROL.PREFIX)
+        self.assertEqual(
+            {fd for fd, _when in killed}, {1200, 1201, 1202} if exit_at is None else set()
+        )
         self.assertTrue(all(when < 5.5 for _fd, when in killed))
         self.assertEqual(reaped, {200, 201, 202})
         self.assertFalse(live)
         self.assertLess(state["clock"], 5.5)
+        process.stdout.close.assert_called_once()
+        return status, output[1].getvalue().decode("ascii"), output[2].getvalue().decode("ascii")
+
+    def test_observed_timeout_preserves_success_evidence(self):
+        status, output, errors = self.model_inner_timeout(exit_at=3.0)
+        self.assertEqual(status, 0)
+        self.assertEqual(errors, "")
+        evidence = json.loads(output)
+        self.assertIn(evidence.pop("elapsed_ms"), range(2500, 4000))
+        self.assertEqual(evidence, {k: v for k, v in MOCK_TIMEOUT.items() if k != "elapsed_ms"})
+
+    def test_controller_distinguishes_wrong_child_wait_status(self):
+        self.assertEqual(
+            self.model_inner_timeout(exit_at=3.0, child_signal=signal.SIGTERM),
+            (
+                1,
+                "quadlet-root-timeout descendant-reap passed\n",
+                "root timeout self-control failed\n",
+            ),
+        )
 
     def test_ineffective_inner_timeout_fails_and_uses_reserved_exact_cleanup(self):
-        self.model_ineffective_inner_timeout()
+        self.assertEqual(
+            self.model_inner_timeout(),
+            (
+                1,
+                "quadlet-root-timeout elapsed-window passed\n",
+                "root timeout self-control failed\n",
+            ),
+        )
 
     def test_late_cancel_fails_and_reaps_inside_the_original_deadline(self):
-        self.model_ineffective_inner_timeout(cancel_at=3.7)
+        self.assertEqual(
+            self.model_inner_timeout(cancel_at=3.7),
+            (1, "quadlet-root-timeout cancelled passed\n", "root timeout self-control failed\n"),
+        )
+
+    def test_cleanup_failure_preserves_initial_diagnostic_and_fails_closed(self):
+        self.assertEqual(
+            self.model_inner_timeout(fail_cleanup=True),
+            (
+                1,
+                "quadlet-root-timeout elapsed-window failed\n",
+                "root timeout self-control failed\n",
+            ),
+        )
+        self.assertEqual(
+            self.model_inner_timeout(exit_at=3.0, fail_cleanup=True),
+            (
+                1,
+                "quadlet-root-timeout final-cleanup failed\n",
+                "root timeout self-control failed\n",
+            ),
+        )
+
+    def test_diagnostic_write_errors_preserve_exit_and_cleanup(self):
+        with mock.patch.object(CONTROL.sys, "stdout") as stream:
+            write_error = mock.Mock(
+                side_effect=[OSError(errno.EBADF, "fixture-private-fd"), BrokenPipeError]
+            )
+            self.assertEqual(self.model_inner_timeout(before_write=write_error), (1, "", ""))
+        self.assertEqual(
+            write_error.call_args_list,
+            [
+                mock.call(2, b"root timeout self-control failed\n"),
+                mock.call(1, b"quadlet-root-timeout elapsed-window passed\n"),
+            ],
+        )
+        stream.write.assert_not_called()
+        stream.flush.assert_not_called()
+
+    def test_failed_proof_write_reports_distinct_stage_after_cleanup(self):
+        def fail_proof(fd, data):
+            if fd == 1 and data.startswith(b"{"):
+                raise BrokenPipeError(errno.EPIPE, "fixture-private-proof")
+
+        self.assertEqual(
+            self.model_inner_timeout(exit_at=3.0, before_write=fail_proof),
+            (
+                1,
+                "quadlet-root-timeout proof-emission passed\n",
+                "root timeout self-control failed\n",
+            ),
+        )
+
+    def test_short_proof_write_cannot_return_success(self):
+        def completed(_prefix, diagnostic):
+            diagnostic["cleanup"] = "passed"
+            return MOCK_TIMEOUT
+
+        with (
+            mock.patch.object(CONTROL, "run", side_effect=completed),
+            mock.patch.object(CONTROL.os, "write", side_effect=[1, 0, 0]) as write,
+        ):
+            self.assertEqual(CONTROL.main(CONTROL.PREFIX), 1)
+        self.assertEqual(
+            write.call_args_list,
+            [
+                mock.call(1, (json.dumps(MOCK_TIMEOUT, sort_keys=True) + "\n").encode("ascii")),
+                mock.call(2, b"root timeout self-control failed\n"),
+                mock.call(1, b"quadlet-root-timeout proof-emission passed\n"),
+            ],
+        )
 
 
 if __name__ == "__main__":

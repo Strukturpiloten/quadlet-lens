@@ -140,6 +140,12 @@ and no workload starts. A successful source/configuration review is not a passin
 Hosted setup must pass its fixed root timeout self-control before writing evidence; failure,
 cancellation or residual state refuses it. Ordinary tests mock sudo. See
 [ADR 0020](decisions/0020-podman-only-generator-outer-engine.md) for clock, custody and cleanup.
+On controller exit 1, preparation reports the fixed controller stage and whether its cleanup
+completed, failed, or never started when the controller supplies a valid stage and cleanup pair.
+The record is best effort. A failed proof write can report `proof-emission`, even after cleanup
+completed. A diagnostic record cannot qualify as proof. Controller cleanup and the workflow's
+outer-container cleanup are separate. The launcher discards child stderr and any unrecognized
+failure output.
 
 Source-backed releases also require Git. Go runs inside the pinned builder.
 
