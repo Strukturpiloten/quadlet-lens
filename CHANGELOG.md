@@ -5,6 +5,8 @@ Versioning for its documented pre-1.0 public API.
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/Strukturpiloten/quadlet-lens/compare/v0.3.0...v0.3.1) - 2026-12-30
+
 ### Fixed
 
 - Require `serde_json` 1.0.157 or newer within 1.x for native `Entrypoint=` JSON decoding. This
