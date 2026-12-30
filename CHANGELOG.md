@@ -5,6 +5,14 @@ Versioning for its documented pre-1.0 public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- Require `serde_json` 1.0.157 or newer within 1.x for native `Entrypoint=` JSON decoding. This
+  excludes versions covered by [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)
+  and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) from QuadletLens
+  dependency resolution. If your workspace pins an older 1.x release, update that requirement
+  before upgrading QuadletLens.
+
 ## [0.3.0](https://github.com/Strukturpiloten/quadlet-lens/compare/v0.2.4...v0.3.0) - 2026-10-27
 
 ### Added
