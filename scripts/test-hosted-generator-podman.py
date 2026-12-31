@@ -180,7 +180,7 @@ class HostedPodmanTests(unittest.TestCase):
         )
         return pathlib.Path("target/release-evidence/outer-podman.json")
 
-    def prepare_mock_host(self, destination) -> None:
+    def prepare_mock_host(self, destination) -> mock.MagicMock:
         with (
             mock.patch.object(pathlib.Path, "is_file", return_value=True),
             mock.patch.object(HOSTED, "hosted_environment"),
@@ -193,9 +193,85 @@ class HostedPodmanTests(unittest.TestCase):
                     subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
                     subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
                 ],
-            ),
+            ) as run,
         ):
             self.assertEqual(HOSTED.main(["prepare", str(destination)]), 0)
+        return run
+
+    def test_preinstalled_podman_reallocates_installation_budget_to_ownership(self):
+        destination = self.preparation_destination()
+        with mock.patch.object(HOSTED.time, "monotonic", side_effect=[0, 0, 3, 6.25]):
+            run = self.prepare_mock_host(destination)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [1, 79, 2, 97, 3])
+        self.assertEqual(
+            run.call_args_list[3].args[0][3:],
+            [
+                "--signal=TERM",
+                "--kill-after=2s",
+                "93s",
+                "/usr/bin/podman",
+                "--remote=false",
+                "info",
+                "--format",
+                "json",
+            ],
+        )
+        self.assertTrue(HOSTED.timeout_receipt_path().is_file())
+
+    def test_startup_budget_allows_one_full_second_and_refuses_less_before_sudo(self):
+        destination = self.preparation_destination()
+        for elapsed, expected_exit in ((99, 0), (99.01, 1)):
+            destination.unlink(missing_ok=True)
+            diagnostics = io.StringIO()
+            responses = [
+                *GNU_TIMEOUT_PREREQUISITE,
+                subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
+                subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
+            ]
+            with (
+                self.subTest(elapsed=elapsed),
+                mock.patch.object(pathlib.Path, "is_file", return_value=True),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(
+                    HOSTED, "native_timeout_control", return_value=MOCK_TIMEOUT
+                ) as native,
+                mock.patch.object(HOSTED.time, "monotonic", side_effect=[0, 0, 3, elapsed]),
+                mock.patch.object(HOSTED.subprocess, "run", side_effect=responses) as run,
+                redirect_stderr(diagnostics),
+            ):
+                self.assertEqual(HOSTED.main(["prepare", str(destination)]), expected_exit)
+            if expected_exit:
+                self.assertEqual(run.call_count, 3)
+                self.assertIn("Podman startup budget exhausted", diagnostics.getvalue())
+                self.assertFalse(destination.exists())
+                self.assertFalse(HOSTED.timeout_receipt_path().exists())
+                native.assert_not_called()
+            else:
+                self.assertEqual(run.call_args_list[3].args[0][5], "1s")
+                self.assertEqual(run.call_args_list[3].kwargs["timeout"], 5)
+                self.assertTrue(HOSTED.timeout_receipt_path().is_file())
+                native.assert_called_once_with()
+
+    def test_preinstalled_podman_disappearance_refuses_late_installation(self):
+        destination = self.preparation_destination()
+        diagnostics = io.StringIO()
+        with (
+            mock.patch.object(pathlib.Path, "is_file", side_effect=[True, False]),
+            mock.patch.object(HOSTED, "hosted_environment"),
+            mock.patch.object(HOSTED, "native_timeout_control") as native,
+            mock.patch.object(
+                HOSTED.subprocess, "run", side_effect=GNU_TIMEOUT_PREREQUISITE
+            ) as run,
+            redirect_stderr(diagnostics),
+        ):
+            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [1, 79, 2])
+        self.assertIn(
+            "Podman is missing without a reserved installation budget", diagnostics.getvalue()
+        )
+        native.assert_not_called()
+        self.assertFalse(destination.exists())
+        self.assertFalse(HOSTED.timeout_receipt_path().exists())
 
     def test_setup_installation_and_evidence(self):
         destination = self.preparation_destination()
@@ -213,6 +289,7 @@ class HostedPodmanTests(unittest.TestCase):
             mock.patch.object(
                 HOSTED, "native_timeout_control", return_value=MOCK_TIMEOUT
             ) as native,
+            mock.patch.object(HOSTED.time, "monotonic", side_effect=[0, 0, 5, 89.25]),
             mock.patch.object(HOSTED.subprocess, "run", side_effect=responses) as run,
             redirect_stderr(diagnostics),
         ):
@@ -255,8 +332,9 @@ class HostedPodmanTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            [call.kwargs["timeout"] for call in run.call_args_list], [1, 4, 2, 85, 12, 3]
+            [call.kwargs["timeout"] for call in run.call_args_list], [1, 4, 2, 85, 14, 3]
         )
+        self.assertEqual(run.call_args_list[4].args[0][5], "10s")
         for call in run.call_args_list:
             self.assertTrue(call.kwargs["check"])
             self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
@@ -525,7 +603,9 @@ with (
                 "timeout_prerequisite_state",
                 side_effect=[*([MOCK_TIMEOUT_STATE] * 3), *([updated_state] * 6)],
             ),
-            mock.patch.object(HOSTED.time, "monotonic", side_effect=[0, 3, 80, 80, 80.25, 83.25]),
+            mock.patch.object(
+                HOSTED.time, "monotonic", side_effect=[0, 0, 3, 80, 80, 80.25, 83.25, 84.5]
+            ),
             mock.patch.object(
                 HOSTED.subprocess,
                 "run",
@@ -541,8 +621,9 @@ with (
             self.assertEqual(HOSTED.main(["prepare", str(destination)]), 0)
         self.assertEqual(
             [call.kwargs["timeout"] for call in run.call_args_list],
-            [1, 4, 2, 85, 1, 3.75, 0.75, 12, 3],
+            [1, 4, 2, 85, 1, 3.75, 0.75, 19, 3],
         )
+        self.assertEqual(run.call_args_list[7].args[0][5], "15s")
         self.assertTrue(HOSTED.timeout_receipt_path().read_bytes().endswith(updated_state))
 
     def test_timeout_state_drift_before_apt_or_info_refuses_sudo(self):
@@ -580,7 +661,7 @@ with (
     def test_timeout_state_drift_after_info_or_package_read_refuses_controller(self):
         destination = self.preparation_destination()
         reads = (
-            HOSTED.command(["info", "--format", "json"], {}),
+            ["info", "--format", "json"],
             ["/usr/bin/dpkg-query", "--show", "--showformat=${Version}", "podman"],
         )
         for drift_at in reads:
@@ -597,7 +678,7 @@ with (
             def read(argv, **_kwargs):
                 nonlocal state
                 result = next(responses)
-                if argv == drift_at:
+                if argv[-len(drift_at) :] == drift_at:
                     state = b"changed state\n"
                 return result
 

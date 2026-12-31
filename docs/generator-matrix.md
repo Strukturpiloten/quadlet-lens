@@ -121,14 +121,15 @@ exception in the [dependency policy](dependency-policy.md). A failed prerequisit
 
 Privileged operations and the root self-control use `/usr/bin/gnutimeout` from Ubuntu's signed
 `gnu-coreutils` package. Setup checks installed status, exclusive undiverted ownership and GNU
-version separately. Before sudo, each operation checks the current run's successful preparation
-receipt and the GNU version. A missing, incomplete or stale receipt refuses the operation.
+version. Preinstalled Podman frees APT time for ownership and disallows late installation. Before
+sudo, each operation needs a complete, current receipt from this run and checks the GNU version.
 
-Privileged deadlines are 16 seconds for listing, six for inspection/removal and eight for metadata,
-with two seconds of kill grace. The 20/10-second cleanup bounds reserve two seconds for launcher
-overhead, including the version probe. Container caps are 30 minutes for generators and four for
-applications, subject to step and job limits. Rootful source builds use the caller's UID/GID for
-caller-owned outputs and caches. Local rootless Podman keeps its user-namespace mapping.
+First startup uses time left in the 120-second preparation window after budgeting for later checks
+and overhead. Routine deadlines are 16 seconds for listing, six for inspection/removal and eight
+for metadata. All retain two seconds of kill grace. The 20/10-second cleanup bounds include two
+seconds for launcher overhead and version checks. Containers have 30-minute generator and
+four-minute application caps within step and job limits. Source builds keep caller-owned outputs
+and caches via the caller's UID/GID on hosted runners and the local rootless namespace mapping.
 
 Nested Podman re-exec during generator dry runs and the exact image-version probe receives
 `QUADLET_LENS_PODMAN_PRIVILEGED_GENERATORS=true` in the hosted workflow. Only those operations
@@ -142,9 +143,7 @@ cancellation or residual state refuses it. Ordinary tests mock sudo. See
 [ADR 0020](decisions/0020-podman-only-generator-outer-engine.md) for clock, custody and cleanup.
 Exit 1 may report the controller stage and cleanup status for diagnosis only.
 
-Source-backed releases also require Git. Go runs inside the pinned builder.
-
-For reviewed version updates and fixture changes, follow the
-[generator maintenance guide](generator-maintenance.md). See [Testing](testing.md) for tier
-selection and [Capability model](capability-model.md) for the claim admitted from generator
-evidence.
+Source-backed releases require Git. Go runs inside the pinned builder. For reviewed version updates
+and fixture changes, follow the [generator maintenance guide](generator-maintenance.md). See
+[Testing](testing.md) for tier selection and [Capability model](capability-model.md) for the claim
+admitted from generator evidence.
