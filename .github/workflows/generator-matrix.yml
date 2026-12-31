@@ -59,6 +59,11 @@ jobs:
         run: rustup show active-toolchain
       - name: Prepare and record rootful outer Podman
         timeout-minutes: 2
+        env:
+          # Temporary diagnostic for direct standalone dispatch only.
+          QUADLET_LENS_HOSTED_DIAGNOSTIC: >-
+            ${{ github.event_name == 'workflow_dispatch' &&
+                github.workflow_ref == format('{0}/.github/workflows/generator-matrix.yml@{1}', github.repository, github.ref) }}
         run: python3 scripts/hosted-generator-podman.py prepare target/release-evidence/outer-podman.json
       - name: Run every pinned supported generator
         timeout-minutes: 33

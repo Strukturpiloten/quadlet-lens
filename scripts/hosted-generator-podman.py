@@ -9,7 +9,9 @@ import json
 import os
 import pathlib
 import re
+import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -33,11 +35,38 @@ ROOT_TIMEOUT_FAILURE = re.compile(
     rb"inner-exit|descendant-reap|residual-process) (?:failed|passed)|"
     rb"final-cleanup failed|proof-emission passed)\n"
 )
+ROOT_TIMEOUT_OBSERVATION = re.compile(
+    rb"observe elapsed_ms=[0-9]{1,5} report_ms=(?:[0-9]{1,5}|unknown) "
+    rb"inner_status=(?:-?[0-9]{1,3}|unknown) inner_status_ms=(?:[0-9]{1,5}|unknown) "
+    rb"worker=(?:alive|exited|sigkill|other-wait|unknown) "
+    rb"descendant=(?:alive|exited|sigkill|other-wait|unknown)\n"
+)
 
 
 def require(value: bool, message: str) -> None:
     if not value:
         raise Rejected(message)
+
+
+def report_diagnostic(message: str) -> None:
+    record = f"quadlet-diagnostic {message} end-of-record\n".encode("ascii")
+    if sys.stdout is None or len(record) > select.PIPE_BUF:
+        return
+    try:
+        stdout = sys.stdout.fileno()
+        if not stat.S_ISFIFO(os.fstat(stdout).st_mode):
+            return
+        # Reopening a Linux pipe gets separate status flags. Duplicating it
+        # would share O_NONBLOCK with inherited stdout and its other writers.
+        sink = os.open(f"/proc/self/fd/{stdout}", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            # A bounded nonblocking pipe write is atomic. Never retry a write
+            # or complete a fragment if a sink fails to deliver the record.
+            os.write(sink, record)
+        finally:
+            os.close(sink)
+    except (OSError, ValueError):
+        pass
 
 
 @contextmanager
@@ -103,7 +132,7 @@ def command(arguments: list[str], environment: Mapping[str, str]) -> list[str]:
     return [*privileged_timeout_prefix(seconds), "/usr/bin/podman", "--remote=false", *arguments]
 
 
-def native_timeout_control() -> dict:
+def native_timeout_control(diagnostic: bool = False) -> dict:
     """Actually exercise UID-0 timeout enforcement, only during hosted prepare."""
     hosted_environment(os.environ, pathlib.Path("/etc/os-release").read_text(encoding="utf-8"))
     controller = pathlib.Path(__file__).with_name("hosted-generator-timeout-control.py")
@@ -130,6 +159,7 @@ def native_timeout_control() -> dict:
                 "-I",
                 "-B",
                 str(controller),
+                *(["--diagnostic"] if diagnostic else []),
                 *privileged_timeout_prefix(1),
             ],
             stdin=subprocess.DEVNULL,
@@ -142,9 +172,18 @@ def native_timeout_control() -> dict:
         require(time.monotonic() < deadline, "root timeout control exceeded its deadline")
         status = process.returncode
         if status is not None and status != 0:
-            if status == 1 and len(raw) <= 64 and ROOT_TIMEOUT_FAILURE.fullmatch(raw):
-                _, stage, cleanup = raw.decode("ascii").split()
-                raise Rejected(f"command exited 1 (controller stage {stage}, cleanup {cleanup})")
+            if status == 1 and len(raw) <= (256 if diagnostic else 64):
+                line, newline, observation = raw.partition(b"\n")
+                if ROOT_TIMEOUT_FAILURE.fullmatch(line + newline) and (
+                    not observation
+                    or (diagnostic and ROOT_TIMEOUT_OBSERVATION.fullmatch(observation))
+                ):
+                    if observation:
+                        report_diagnostic(f"controller {observation.decode('ascii').strip()}")
+                    _, stage, cleanup = line.decode("ascii").split()
+                    raise Rejected(
+                        f"command exited 1 (controller stage {stage}, cleanup {cleanup})"
+                    )
             raise subprocess.CalledProcessError(status, "root timeout control")
         require(status == 0 and len(raw) <= 4096, "invalid root timeout control output")
         actual = json.loads(raw)
@@ -163,6 +202,8 @@ def native_timeout_control() -> dict:
             hashlib.sha256(controller.read_bytes()).hexdigest() == controller_digest,
             "root timeout controller changed",
         )
+        if diagnostic:
+            report_diagnostic(f"controller passed elapsed_ms={actual['elapsed_ms']}")
         return {**actual, "controller_sha256": controller_digest}
     finally:
         try:
@@ -215,14 +256,93 @@ def profile(raw: bytes, package: str) -> dict:
     }
 
 
-def prepare(destination: pathlib.Path) -> None:
-    with preparation_stage("check evidence destination"):
-        require(
-            destination == pathlib.Path("target/release-evidence/outer-podman.json"),
-            "invalid prerequisite output",
+def read_rootful_info(diagnostic: bool) -> bytes:
+    started = time.monotonic()
+    outcome = "unavailable"
+    try:
+        result = subprocess.run(
+            command(["info", "--format", "json"], os.environ),
+            check=True,
+            timeout=12,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
+    except subprocess.TimeoutExpired:
+        outcome = "python-watchdog"
+        raise
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 124:
+            outcome = "sudo-wrapper-status-124-origin-unknown"
+        else:
+            outcome = f"sudo-wrapper-status-{error.returncode}"
+        raise
+    else:
+        outcome = "sudo-wrapper-status-0"
+        return result.stdout
+    finally:
+        if diagnostic:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            report_diagnostic(f"first-info elapsed_ms={elapsed_ms} outcome={outcome}")
+
+
+def diagnostic_package_query(*args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["/usr/bin/dpkg-query", *args],
+            timeout=2,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        if result.returncode in (0, 1) and len(result.stdout) <= 4096:
+            return result.stdout.decode("ascii")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return ""
+
+
+def report_diagnostic_tools() -> None:
+    names = ("sudo", "timeout", "gnutimeout", "python3", "podman")
+    tools = {}
+    for name in names:
+        try:
+            path = (pathlib.Path("/usr/bin") / name).resolve(strict=True)
+            if not re.fullmatch(r"/usr/(?:bin|lib|libexec)/[A-Za-z0-9./_+:-]{1,160}", str(path)):
+                continue
+            if not path.is_file() or path.stat().st_size > 128 * 1024 * 1024:
+                continue
+            with path.open("rb") as binary:
+                digest = hashlib.file_digest(binary, "sha256").hexdigest()
+            tools[name] = (str(path), digest)
+        except (OSError, RuntimeError):
+            pass
+    owners = {}
+    if tools:
+        paths = sorted({path for path, _ in tools.values()})
+        for line in diagnostic_package_query("--search", *paths).splitlines():
+            owner, _, path = line.partition(": ")
+            if path in paths and re.fullmatch(r"[a-z0-9][a-z0-9.+:-]{0,127}", owner):
+                owners[path] = owner if path not in owners else ""
+    for name in names:
+        path, digest = tools.get(name, ("unknown", "unknown"))
+        owner = owners.get(path) or "unknown"
+        report_diagnostic(f"tool={name} path={path} sha256={digest} owner={owner}")
+    launcher_version = ".".join(str(part) for part in sys.version_info[:3])
+    report_diagnostic(f"launcher-python version={launcher_version}")
+    if packages := sorted({owner for owner in owners.values() if owner}):
+        for line in diagnostic_package_query(
+            "--show", "--showformat=${binary:Package} ${Version}\\n", *packages
+        ).splitlines():
+            package, _, version = line.partition(" ")
+            if package in packages and re.fullmatch(r"[A-Za-z0-9.+:~_-]{1,128}", version):
+                report_diagnostic(f"package={package} version={version}")
+
+
+def prepare_profile(diagnostic: bool) -> dict:
     with preparation_stage("install Podman prerequisite"):
-        if not pathlib.Path("/usr/bin/podman").is_file():
+        installed = pathlib.Path("/usr/bin/podman").is_file()
+        if diagnostic:
+            report_diagnostic(f"apt_required={str(not installed).lower()}")
+        if not installed:
             # Ubuntu's signed APT archive owns package versions/integrity. This is
             # a documented host-prerequisite exception, not an inner generator pin.
             subprocess.run(
@@ -238,13 +358,7 @@ def prepare(destination: pathlib.Path) -> None:
                 stderr=subprocess.DEVNULL,
             )
     with preparation_stage("read rootful Podman info"):
-        raw = subprocess.run(
-            command(["info", "--format", "json"], os.environ),
-            check=True,
-            timeout=12,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        ).stdout
+        raw = read_rootful_info(diagnostic)
     with preparation_stage("read Podman package identity"):
         package = subprocess.run(
             ["/usr/bin/dpkg-query", "--show", "--showformat=${Version}", "podman"],
@@ -254,9 +368,34 @@ def prepare(destination: pathlib.Path) -> None:
             stderr=subprocess.DEVNULL,
         ).stdout.decode("ascii")
     with preparation_stage("validate rootful Podman profile"):
-        metadata = profile(raw, package)
-    with preparation_stage("verify root timeout control"):
-        metadata["timeout_self_control"] = native_timeout_control()
+        return profile(raw, package)
+
+
+def prepare(destination: pathlib.Path, diagnostic: bool = False) -> None:
+    with preparation_stage("check evidence destination"):
+        require(
+            destination == pathlib.Path("target/release-evidence/outer-podman.json"),
+            "invalid prerequisite output",
+        )
+    profile_failure = None
+    try:
+        metadata = prepare_profile(diagnostic)
+    except PreparationFailed as error:
+        if not diagnostic:
+            raise
+        profile_failure = error
+        metadata = {}
+    try:
+        with preparation_stage("verify root timeout control"):
+            metadata["timeout_self_control"] = (
+                native_timeout_control(diagnostic=True) if diagnostic else native_timeout_control()
+            )
+    except PreparationFailed:
+        if profile_failure is not None:
+            print(f"hosted Podman preparation also failed at {profile_failure}", file=sys.stderr)
+        raise
+    if profile_failure is not None:
+        raise profile_failure
     with preparation_stage("write outer Podman evidence"):
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("x", encoding="utf-8") as output:
@@ -271,7 +410,12 @@ def main(arguments: list[str]) -> int:
                 hosted_environment(
                     os.environ, pathlib.Path("/etc/os-release").read_text(encoding="utf-8")
                 )
-            prepare(pathlib.Path(arguments[1]))
+            diagnostic = os.environ.get("QUADLET_LENS_HOSTED_DIAGNOSTIC") == "true"
+            try:
+                prepare(pathlib.Path(arguments[1]), diagnostic)
+            finally:
+                if diagnostic:
+                    report_diagnostic_tools()
         else:
             hosted_environment(
                 os.environ, pathlib.Path("/etc/os-release").read_text(encoding="utf-8")

@@ -94,7 +94,21 @@ def cleanup(held, deadline, reap):
     raise ValueError("probe cleanup incomplete")
 
 
-def run(prefix, diagnostic):
+def observed_state(pid, held, reaped):
+    if pid in reaped:
+        status = reaped[pid]
+        if os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL:
+            return "sigkill"
+        return "other-wait"
+    if pid in held:
+        try:
+            return "exited" if select.select([held[pid][1]], [], [], 0)[0] else "alive"
+        except (OSError, ValueError):
+            pass
+    return "unknown"
+
+
+def run(prefix, diagnostic, observe=False):
     if prefix != PREFIX or os.getuid() != 0 or os.geteuid() != 0:
         raise ValueError("closed root probe only")
     # This controller creates only the fixed timeout tree. Adoption permits
@@ -116,8 +130,12 @@ def run(prefix, diagnostic):
         signal.signal(signum, cancel)
     held, reaped = {}, {}
     process = None
+    inner_status_ms = report_ms = "unknown"
+    worker = descendant = None
+    elapsed = None
 
     def reap():
+        nonlocal inner_status_ms
         for pid in held:
             if process is not None and pid == process.pid:
                 continue
@@ -128,7 +146,9 @@ def run(prefix, diagnostic):
             except ChildProcessError:
                 pass
         if process is not None:
-            process.poll()
+            status = process.poll()
+            if observe and inner_status_ms == "unknown" and status is not None:
+                inner_status_ms = int((time.monotonic() - started) * 1000)
 
     try:
         diagnostic["stage"] = "inner-launch"
@@ -176,6 +196,9 @@ def run(prefix, diagnostic):
                     for pid, start in (observed["worker"], observed["child"]):
                         if pid not in held or held[pid][0] != start:
                             raise ValueError("probe custody unavailable")
+                    if observe:
+                        worker, descendant = observed["worker"][0], observed["child"][0]
+                        report_ms = int((time.monotonic() - started) * 1000)
                     diagnostic["stage"] = "observation"
             reap()
             if process.returncode is not None and not children(os.getpid()):
@@ -218,12 +241,22 @@ def run(prefix, diagnostic):
     finally:
         diagnostic["cleanup"] = "failed"
         try:
-            cleanup(held, deadline, reap)
+            if observe and elapsed is not None:
+                status = process.returncode if process is not None else None
+                diagnostic["observation"] = (
+                    f"observe elapsed_ms={int(elapsed * 1000)} report_ms={report_ms} "
+                    f"inner_status={status if status is not None else 'unknown'} "
+                    f"inner_status_ms={inner_status_ms} worker={observed_state(worker, held, reaped)} "
+                    f"descendant={observed_state(descendant, held, reaped)}\n"
+                )
         finally:
-            if process is not None and process.stdout is not None:
-                process.stdout.close()
-            for _start, descriptor in held.values():
-                os.close(descriptor)
+            try:
+                cleanup(held, deadline, reap)
+            finally:
+                if process is not None and process.stdout is not None:
+                    process.stdout.close()
+                for _start, descriptor in held.values():
+                    os.close(descriptor)
         diagnostic["cleanup"] = "passed"
 
 
@@ -237,8 +270,9 @@ def write_failure_line(fd: int, line: bytes) -> None:
 
 def main(prefix):
     diagnostic = {"stage": "root-identity", "cleanup": "not-started"}
+    observe = prefix[:1] == ["--diagnostic"]
     try:
-        evidence = run(prefix, diagnostic)
+        evidence = run(prefix[1:] if observe else prefix, diagnostic, observe)
         diagnostic["stage"] = "proof-emission"
         proof = (json.dumps(evidence, sort_keys=True) + "\n").encode("ascii")
         if os.write(1, proof) != len(proof):
@@ -246,6 +280,7 @@ def main(prefix):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         write_failure_line(2, b"root timeout self-control failed\n")
         record = f"quadlet-root-timeout {diagnostic['stage']} {diagnostic['cleanup']}\n"
+        record += diagnostic.get("observation", "")
         write_failure_line(1, record.encode("ascii"))
         return 1
     return 0
