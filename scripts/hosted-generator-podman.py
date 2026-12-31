@@ -31,6 +31,11 @@ GNU_PREREQUISITE_SECONDS = 7
 GNU_OWNERSHIP_SECONDS = 4
 PODMAN_INSTALL_WATCHDOG_SECONDS = 85
 PREINSTALLED_PODMAN_RESERVE_SECONDS = 10
+PREPARATION_WATCHDOG_SECONDS = 120
+PREPARATION_OVERHEAD_SECONDS = 4
+PODMAN_PACKAGE_SECONDS = 3
+ROOT_CONTROL_WATCHDOG_SECONDS = 9
+STARTUP_WATCHDOG_MARGIN_SECONDS = 4  # Two seconds each for kill grace and wrapper overhead.
 
 
 # Only accept stage/cleanup pairs consistent with the controller's execution order.
@@ -242,6 +247,10 @@ def command(arguments: list[str], environment: Mapping[str, str]) -> list[str]:
         value = environment.get("QUADLET_LENS_ENGINE_RUN_TIMEOUT_SECONDS", "1800")
         require(value in {"1800", "240"}, "invalid hosted generator command budget")
         seconds = int(value)
+    return podman_command(arguments, seconds)
+
+
+def podman_command(arguments: list[str], seconds: int) -> list[str]:
     # Timeout shares Podman's root privileges; an outer unprivileged timeout
     # alone cannot reliably terminate a privileged child behind sudo.
     return [*privileged_timeout_prefix(seconds), "/usr/bin/podman", "--remote=false", *arguments]
@@ -254,7 +263,7 @@ def native_timeout_control() -> dict:
     controller_digest = hashlib.sha256(controller.read_bytes()).hexdigest()
     started = time.monotonic()
     deadline = (
-        started + 9.0
+        started + ROOT_CONTROL_WATCHDOG_SECONDS
     )  # Root backstop: six seconds plus two-second kill grace; one for launch/reap.
     cancelled = False
     previous = {}
@@ -360,6 +369,13 @@ def profile(raw: bytes, package: str) -> dict:
 
 
 def prepare(destination: pathlib.Path) -> None:
+    startup_deadline = (
+        time.monotonic()
+        + PREPARATION_WATCHDOG_SECONDS
+        - PREPARATION_OVERHEAD_SECONDS
+        - PODMAN_PACKAGE_SECONDS
+        - ROOT_CONTROL_WATCHDOG_SECONDS
+    )
     with preparation_stage("check evidence destination"):
         require(
             destination == pathlib.Path("target/release-evidence/outer-podman.json"),
@@ -414,10 +430,14 @@ def prepare(destination: pathlib.Path) -> None:
             )
     with preparation_stage("read rootful Podman info"):
         require_current_timeout_prerequisite()
+        # Round down so the enclosing watchdog cannot spend the downstream reserve.
+        startup_watchdog = int(startup_deadline - time.monotonic())
+        startup_seconds = startup_watchdog - STARTUP_WATCHDOG_MARGIN_SECONDS
+        require(startup_seconds > 0, "Podman startup budget exhausted")
         raw = subprocess.run(
-            command(["info", "--format", "json"], os.environ),
+            podman_command(["info", "--format", "json"], startup_seconds),
             check=True,
-            timeout=12,
+            timeout=startup_watchdog,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ).stdout
@@ -425,7 +445,7 @@ def prepare(destination: pathlib.Path) -> None:
         package = subprocess.run(
             ["/usr/bin/dpkg-query", "--show", "--showformat=${Version}", "podman"],
             check=True,
-            timeout=3,
+            timeout=PODMAN_PACKAGE_SECONDS,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ).stdout.decode("ascii")
