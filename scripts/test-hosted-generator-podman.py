@@ -49,9 +49,13 @@ MOCK_TIMEOUT = {
     "elapsed_ms": 3000,
 }
 GNU_TIMEOUT_PREREQUISITE = (
+    subprocess.CompletedProcess([], 0, b"gnu-coreutils installed ok\n"),
     subprocess.CompletedProcess([], 0, b"gnu-coreutils: /usr/bin/gnutimeout\n"),
     subprocess.CompletedProcess([], 0, b"timeout (GNU coreutils) 9.7\n"),
 )
+MOCK_RUN_ID = "generator-123-1"
+MOCK_TIMEOUT_STATE = b"fixture GNU executable and dpkg state\n"
+MOCK_GNU_VERSION = GNU_TIMEOUT_PREREQUISITE[-1]
 
 
 class HostedPodmanTests(unittest.TestCase):
@@ -160,7 +164,38 @@ class HostedPodmanTests(unittest.TestCase):
         scratch = self.enterContext(tempfile.TemporaryDirectory(prefix="quadlet-hosted-podman-"))
         self.addCleanup(os.chdir, pathlib.Path.cwd())
         os.chdir(scratch)
+        self.enterContext(
+            mock.patch.dict(
+                os.environ,
+                {
+                    "RUNNER_TEMP": scratch,
+                    "GITHUB_RUN_ID": "123",
+                    "GITHUB_RUN_ATTEMPT": "1",
+                    "QUADLET_LENS_GENERATOR_RUN_ID": MOCK_RUN_ID,
+                },
+            )
+        )
+        self.enterContext(
+            mock.patch.object(HOSTED, "timeout_prerequisite_state", return_value=MOCK_TIMEOUT_STATE)
+        )
         return pathlib.Path("target/release-evidence/outer-podman.json")
+
+    def prepare_mock_host(self, destination) -> None:
+        with (
+            mock.patch.object(pathlib.Path, "is_file", return_value=True),
+            mock.patch.object(HOSTED, "hosted_environment"),
+            mock.patch.object(HOSTED, "native_timeout_control", return_value=MOCK_TIMEOUT),
+            mock.patch.object(
+                HOSTED.subprocess,
+                "run",
+                side_effect=[
+                    *GNU_TIMEOUT_PREREQUISITE,
+                    subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
+                    subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
+                ],
+            ),
+        ):
+            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 0)
 
     def test_setup_installation_and_evidence(self):
         destination = self.preparation_destination()
@@ -189,14 +224,24 @@ class HostedPodmanTests(unittest.TestCase):
         )
         self.assertEqual(
             run.call_args_list[0].args[0],
-            ["/usr/bin/dpkg-query", "--search", "/usr/bin/gnutimeout"],
+            [
+                "/usr/bin/dpkg-query",
+                "--admindir=/var/lib/dpkg",
+                "--show",
+                "--showformat=${binary:Package} ${db:Status-Status} ${db:Status-Eflag}\\n",
+                "gnu-coreutils",
+            ],
         )
         self.assertEqual(
             run.call_args_list[1].args[0],
-            ["/usr/bin/gnutimeout", "--version"],
+            ["/usr/bin/dpkg-query", "--admindir=/var/lib/dpkg", "--search", "/usr/bin/gnutimeout"],
         )
         self.assertEqual(
             run.call_args_list[2].args[0],
+            ["/usr/bin/gnutimeout", "--version"],
+        )
+        self.assertEqual(
+            run.call_args_list[3].args[0],
             [
                 "/usr/bin/sudo",
                 "-n",
@@ -209,33 +254,92 @@ class HostedPodmanTests(unittest.TestCase):
                 "apt-get update && apt-get install --yes --no-install-recommends podman",
             ],
         )
-        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [2, 1, 85, 12, 3])
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in run.call_args_list], [1, 4, 2, 85, 12, 3]
+        )
         for call in run.call_args_list:
             self.assertTrue(call.kwargs["check"])
             self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
         native.assert_called_once_with()
 
-    def test_prepare_refuses_missing_or_wrong_gnu_timeout_before_privileged_work(self):
+    def test_prepare_refuses_incomplete_or_ambiguous_gnu_timeout_before_privileged_work(self):
         destination = self.preparation_destination()
-        owner, _ = GNU_TIMEOUT_PREREQUISITE
-        for responses, refusal in (
+        installed, owner, _ = GNU_TIMEOUT_PREREQUISITE
+        package_stage = "read installed GNU timeout package"
+        ownership_stage = "verify GNU timeout ownership"
+        version_stage = "verify GNU timeout version"
+        cases = [
             (
                 [subprocess.CalledProcessError(1, ["dpkg-query"])],
+                package_stage,
                 "command exited 1",
             ),
             (
-                [subprocess.CompletedProcess([], 0, b"rust-coreutils: /usr/bin/gnutimeout\n")],
-                "Ubuntu gnu-coreutils must own the hosted timeout",
+                [subprocess.TimeoutExpired(["dpkg-query", "--show"], 1)],
+                package_stage,
+                "command timed out",
             ),
-            ([owner, FileNotFoundError(errno.ENOENT, "fixture-private-path")], "ENOENT"),
             (
-                [owner, subprocess.CompletedProcess([], 0, b"timeout (uutils coreutils) 0.10.0\n")],
+                [installed, subprocess.CalledProcessError(1, ["dpkg-query", "--search"])],
+                ownership_stage,
+                "command exited 1",
+            ),
+            (
+                [installed, subprocess.TimeoutExpired(["dpkg-query", "--search"], 4)],
+                ownership_stage,
+                "command timed out",
+            ),
+            (
+                [installed, owner, FileNotFoundError(errno.ENOENT, "fixture-private-path")],
+                version_stage,
+                "ENOENT",
+            ),
+            (
+                [
+                    installed,
+                    owner,
+                    subprocess.CompletedProcess([], 0, b"timeout (uutils coreutils) 0.10.0\n"),
+                ],
+                version_stage,
                 "GNU coreutils timeout identity is unavailable",
             ),
-            ([owner, subprocess.TimeoutExpired(["gnutimeout"], 1)], "command timed out"),
+            (
+                [installed, owner, subprocess.TimeoutExpired(["gnutimeout"], 2)],
+                version_stage,
+                "command timed out",
+            ),
+        ]
+        for status in (
+            b"gnu-coreutils unpacked ok\n",
+            b"gnu-coreutils installed reinstreq\n",
+            b"gnu-coreutils:amd64 installed ok\ngnu-coreutils:arm64 installed ok\n",
         ):
+            cases.append(
+                (
+                    [subprocess.CompletedProcess([], 0, status)],
+                    package_stage,
+                    "one installed Ubuntu gnu-coreutils package is required",
+                )
+            )
+        for reported_owner in (
+            b"rust-coreutils: /usr/bin/gnutimeout\n",
+            b"gnu-coreutils: /usr/bin/timeout\n",
+            b"gnu-coreutils, rust-coreutils: /usr/bin/gnutimeout\n",
+            b"gnu-coreutils:amd64: /usr/bin/gnutimeout\n",
+            b"local diversion from: /usr/bin/gnutimeout\n"
+            b"local diversion to: /usr/bin/gnutimeout.distrib\n"
+            b"gnu-coreutils: /usr/bin/gnutimeout\n",
+        ):
+            cases.append(
+                (
+                    [installed, subprocess.CompletedProcess([], 0, reported_owner)],
+                    ownership_stage,
+                    "Ubuntu gnu-coreutils must be the unique undiverted owner of the hosted timeout",
+                )
+            )
+        for responses, stage, refusal in cases:
             with (
-                self.subTest(refusal=refusal),
+                self.subTest(stage=stage, refusal=refusal, last_reply=responses[-1]),
                 mock.patch.object(HOSTED, "hosted_environment"),
                 mock.patch.object(HOSTED.subprocess, "run", side_effect=responses) as run,
                 mock.patch.object(HOSTED, "native_timeout_control") as native,
@@ -244,18 +348,37 @@ class HostedPodmanTests(unittest.TestCase):
                 self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
                 self.assertEqual(
                     errors.getvalue(),
-                    f"hosted Podman preparation failed at verify GNU timeout prerequisite: {refusal}\n",
+                    f"hosted Podman preparation failed at {stage}: {refusal}\n",
                 )
                 self.assertEqual(run.call_count, len(responses))
+                self.assertTrue(
+                    all(call.args[0][0] != "/usr/bin/sudo" for call in run.call_args_list)
+                )
                 native.assert_not_called()
                 self.assertFalse(destination.exists())
+            with (
+                self.subTest(cleanup_after=stage, refusal=refusal),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(
+                    HOSTED.subprocess, "run", return_value=MOCK_GNU_VERSION
+                ) as version,
+                mock.patch.object(HOSTED.os, "execv") as execute,
+                redirect_stderr(io.StringIO()),
+            ):
+                for operation in ("ps", "inspect", "rm"):
+                    self.assertEqual(HOSTED.main([operation]), 1)
+                version.assert_not_called()
+                execute.assert_not_called()
 
     def test_hosted_cleanup_operation_executes_only_with_gnu_timeout(self):
+        destination = self.preparation_destination()
+        self.prepare_mock_host(destination)
         command = ["ps", "--all", "--quiet"]
         for response, status in (
             (subprocess.CompletedProcess([], 0, b"gnutimeout (GNU coreutils) 9.7\n"), 0),
             (subprocess.CompletedProcess([], 0, b"timeout (uutils coreutils) 0.10.0\n"), 1),
             (FileNotFoundError(errno.ENOENT, "fixture-private-path"), 1),
+            (subprocess.TimeoutExpired(["gnutimeout"], 1), 1),
         ):
             with (
                 self.subTest(status=status),
@@ -265,12 +388,240 @@ class HostedPodmanTests(unittest.TestCase):
                 redirect_stderr(io.StringIO()),
             ):
                 self.assertEqual(HOSTED.main(command), status)
+                run.assert_called_once()
                 self.assertEqual(run.call_args.args[0], ["/usr/bin/gnutimeout", "--version"])
                 self.assertEqual(run.call_args.kwargs["timeout"], 1)
                 if status:
                     execute.assert_not_called()
                 else:
                     execute.assert_called_once_with("/usr/bin/sudo", HOSTED.command(command, {}))
+
+    def test_incomplete_or_stale_preparation_receipts_refuse_sudo(self):
+        destination = self.preparation_destination()
+        self.prepare_mock_host(destination)
+        receipt = HOSTED.timeout_receipt_path()
+        complete = receipt.read_bytes()
+        for data, state in (
+            (complete[:-1], MOCK_TIMEOUT_STATE),
+            (complete.replace(b"generator-123-1", b"generator-123-2"), MOCK_TIMEOUT_STATE),
+            (complete, b"changed GNU executable or dpkg database\n"),
+        ):
+            with (
+                self.subTest(data=data, state=state),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(HOSTED, "timeout_prerequisite_state", return_value=state),
+                mock.patch.object(
+                    HOSTED.subprocess, "run", return_value=MOCK_GNU_VERSION
+                ) as version,
+                mock.patch.object(HOSTED.os, "execv") as execute,
+                redirect_stderr(io.StringIO()),
+            ):
+                receipt.write_bytes(data)
+                self.assertEqual(HOSTED.main(["ps"]), 1)
+                version.assert_not_called()
+                execute.assert_not_called()
+        receipt.write_bytes(complete)
+        with (
+            mock.patch.object(HOSTED, "hosted_environment"),
+            mock.patch.object(
+                HOSTED.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, b"gnu-coreutils unpacked ok\n"),
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+        self.assertFalse(receipt.exists())
+
+    def test_exact_run_cleanup_uses_preparation_after_failed_or_cancelled_generation(self):
+        destination = self.preparation_destination()
+        self.prepare_mock_host(destination)
+        root = pathlib.Path.cwd()
+        source = pathlib.Path(__file__).resolve().with_name("hosted-generator-podman.py")
+        cleanup = root / "cleanup-generator-containers.sh"
+        cleanup.write_bytes(source.with_name(cleanup.name).read_bytes())
+        engine = root / source.name
+        engine.write_text(
+            """#!/usr/bin/env python3
+import json, os, runpy, subprocess, sys
+from unittest import mock
+
+launcher = runpy.run_path(os.environ["MOCK_LAUNCHER"])
+entry = launcher["main"]
+full_id = "a" * 64
+
+def version(argv, **kwargs):
+    assert argv == ["/usr/bin/gnutimeout", "--version"] and kwargs["timeout"] == 1
+    return subprocess.CompletedProcess(argv, 0, b"timeout (GNU coreutils) 9.7\\n")
+
+def fake_sudo(executable, argv):
+    assert executable == "/usr/bin/sudo"
+    assert argv[2] == "/usr/bin/gnutimeout" and argv[7] == "--remote=false"
+    with open(os.environ["MOCK_OPERATIONS"], "a") as log:
+        log.write(json.dumps(argv[8:]) + "\\n")
+    if argv[8] == "ps":
+        print(full_id)
+    elif argv[8] == "inspect":
+        assert argv[-1] == full_id
+        print(os.environ["QUADLET_LENS_GENERATOR_RUN_ID"])
+    else:
+        assert argv[8:] == ["rm", "--force", full_id]
+
+with (
+    mock.patch.dict(entry.__globals__, {
+        "hosted_environment": lambda *_: None,
+        "timeout_prerequisite_state": lambda: b"fixture GNU executable and dpkg state\\n",
+    }),
+    mock.patch.object(subprocess, "run", side_effect=version),
+    mock.patch.object(os, "execv", side_effect=fake_sudo),
+):
+    sys.exit(entry(sys.argv[1:]))
+""",
+            encoding="utf-8",
+        )
+        engine.chmod(0o700)
+        operations = root / "operations.jsonl"
+        env = {
+            **os.environ,
+            "QUADLET_LENS_CONTAINER_ENGINE": str(engine),
+            "MOCK_LAUNCHER": str(source),
+            "MOCK_OPERATIONS": str(operations),
+        }
+        full_id = "a" * 64
+        for reason, generator_status in (("exit 1", 1), ("kill -TERM $$", -signal.SIGTERM)):
+            with self.subTest(generator_status=generator_status):
+                mock_generator = subprocess.run(["bash", "-c", reason], timeout=5)
+                self.assertEqual(mock_generator.returncode, generator_status)
+                operations.unlink(missing_ok=True)
+                result = subprocess.run(
+                    ["bash", str(cleanup)], env=env, capture_output=True, timeout=10
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ps, inspect, remove = map(json.loads, operations.read_text().splitlines())
+                self.assertEqual(
+                    ps,
+                    [
+                        "ps",
+                        "--all",
+                        "--quiet",
+                        "--no-trunc",
+                        "--filter",
+                        f"label=io.github.strukturpiloten.quadlet-lens.generator-run={MOCK_RUN_ID}",
+                    ],
+                )
+                self.assertEqual(inspect[0], "inspect")
+                self.assertEqual(inspect[-1], full_id)
+                self.assertEqual(remove, ["rm", "--force", full_id])
+
+    def test_apt_state_change_rechecks_full_prerequisite_within_the_existing_budget(self):
+        destination = self.preparation_destination()
+        updated_state = b"GNU and dpkg state after APT\n"
+        with (
+            mock.patch.object(pathlib.Path, "is_file", return_value=False),
+            mock.patch.object(HOSTED, "hosted_environment"),
+            mock.patch.object(HOSTED, "native_timeout_control", return_value=MOCK_TIMEOUT),
+            mock.patch.object(
+                HOSTED,
+                "timeout_prerequisite_state",
+                side_effect=[*([MOCK_TIMEOUT_STATE] * 3), *([updated_state] * 6)],
+            ),
+            mock.patch.object(HOSTED.time, "monotonic", side_effect=[0, 3, 80, 80, 80.25, 83.25]),
+            mock.patch.object(
+                HOSTED.subprocess,
+                "run",
+                side_effect=[
+                    *GNU_TIMEOUT_PREREQUISITE,
+                    subprocess.CompletedProcess([], 0),
+                    *GNU_TIMEOUT_PREREQUISITE,
+                    subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
+                    subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
+                ],
+            ) as run,
+        ):
+            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 0)
+        self.assertEqual(
+            [call.kwargs["timeout"] for call in run.call_args_list],
+            [1, 4, 2, 85, 1, 3.75, 0.75, 12, 3],
+        )
+        self.assertTrue(HOSTED.timeout_receipt_path().read_bytes().endswith(updated_state))
+
+    def test_timeout_state_drift_before_apt_or_info_refuses_sudo(self):
+        destination = self.preparation_destination()
+        for podman_installed, stage in (
+            (False, "install Podman prerequisite"),
+            (True, "read rootful Podman info"),
+        ):
+            with (
+                self.subTest(stage=stage),
+                mock.patch.object(pathlib.Path, "is_file", return_value=podman_installed),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(HOSTED, "native_timeout_control") as native,
+                mock.patch.object(
+                    HOSTED,
+                    "timeout_prerequisite_state",
+                    side_effect=[MOCK_TIMEOUT_STATE, MOCK_TIMEOUT_STATE, b"changed state\n"],
+                ),
+                mock.patch.object(
+                    HOSTED.subprocess, "run", side_effect=GNU_TIMEOUT_PREREQUISITE
+                ) as run,
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+                self.assertEqual(run.call_count, len(GNU_TIMEOUT_PREREQUISITE))
+                native.assert_not_called()
+                self.assertEqual(
+                    errors.getvalue(),
+                    f"hosted Podman preparation failed at {stage}: "
+                    "GNU timeout prerequisite changed during preparation\n",
+                )
+                self.assertFalse(destination.exists())
+                self.assertFalse(HOSTED.timeout_receipt_path().exists())
+
+    def test_timeout_state_drift_after_info_or_package_read_refuses_controller(self):
+        destination = self.preparation_destination()
+        reads = (
+            HOSTED.command(["info", "--format", "json"], {}),
+            ["/usr/bin/dpkg-query", "--show", "--showformat=${Version}", "podman"],
+        )
+        for drift_at in reads:
+            destination.unlink(missing_ok=True)
+            state = MOCK_TIMEOUT_STATE
+            responses = iter(
+                [
+                    *GNU_TIMEOUT_PREREQUISITE,
+                    subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
+                    subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
+                ]
+            )
+
+            def read(argv, **_kwargs):
+                nonlocal state
+                result = next(responses)
+                if argv == drift_at:
+                    state = b"changed state\n"
+                return result
+
+            with (
+                self.subTest(drift_at=drift_at),
+                mock.patch.object(pathlib.Path, "is_file", return_value=True),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(
+                    HOSTED, "native_timeout_control", return_value=MOCK_TIMEOUT
+                ) as native,
+                mock.patch.object(HOSTED, "timeout_prerequisite_state", side_effect=lambda: state),
+                mock.patch.object(HOSTED.subprocess, "run", side_effect=read) as run,
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+                native.assert_not_called()
+                self.assertEqual(run.call_count, len(GNU_TIMEOUT_PREREQUISITE) + len(reads))
+                self.assertEqual(
+                    errors.getvalue(),
+                    "hosted Podman preparation failed at verify root timeout control: "
+                    "GNU timeout prerequisite changed during preparation\n",
+                )
+                self.assertFalse(destination.exists())
+                self.assertFalse(HOSTED.timeout_receipt_path().exists())
 
     def test_preparation_failures_report_only_stage_and_safe_cause(self):
         destination = self.preparation_destination()
@@ -290,6 +641,10 @@ class HostedPodmanTests(unittest.TestCase):
             (
                 "read rootful Podman info: command exited 137",
                 [installed, subprocess.CalledProcessError(137, sensitive)],
+            ),
+            (
+                "read rootful Podman info: command exited 124",
+                [installed, subprocess.CalledProcessError(124, sensitive)],
             ),
             (
                 "read Podman package identity: killed by signal 9",
