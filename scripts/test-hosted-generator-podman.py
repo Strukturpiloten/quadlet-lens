@@ -180,7 +180,7 @@ class HostedPodmanTests(unittest.TestCase):
         )
         return pathlib.Path("target/release-evidence/outer-podman.json")
 
-    def prepare_mock_host(self, destination) -> None:
+    def prepare_mock_host(self, destination) -> list[float]:
         with (
             mock.patch.object(pathlib.Path, "is_file", return_value=True),
             mock.patch.object(HOSTED, "hosted_environment"),
@@ -193,9 +193,36 @@ class HostedPodmanTests(unittest.TestCase):
                     subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
                     subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
                 ],
-            ),
+            ) as run,
         ):
             self.assertEqual(HOSTED.main(["prepare", str(destination)]), 0)
+        return [call.kwargs["timeout"] for call in run.call_args_list]
+
+    def test_preinstalled_podman_reallocates_installation_budget_to_ownership(self):
+        destination = self.preparation_destination()
+        self.assertEqual(self.prepare_mock_host(destination), [1, 79, 2, 12, 3])
+        self.assertTrue(HOSTED.timeout_receipt_path().is_file())
+
+    def test_preinstalled_podman_disappearance_refuses_late_installation(self):
+        destination = self.preparation_destination()
+        diagnostics = io.StringIO()
+        with (
+            mock.patch.object(pathlib.Path, "is_file", side_effect=[True, False]),
+            mock.patch.object(HOSTED, "hosted_environment"),
+            mock.patch.object(HOSTED, "native_timeout_control") as native,
+            mock.patch.object(
+                HOSTED.subprocess, "run", side_effect=GNU_TIMEOUT_PREREQUISITE
+            ) as run,
+            redirect_stderr(diagnostics),
+        ):
+            self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [1, 79, 2])
+        self.assertIn(
+            "Podman is missing without a reserved installation budget", diagnostics.getvalue()
+        )
+        native.assert_not_called()
+        self.assertFalse(destination.exists())
+        self.assertFalse(HOSTED.timeout_receipt_path().exists())
 
     def test_setup_installation_and_evidence(self):
         destination = self.preparation_destination()

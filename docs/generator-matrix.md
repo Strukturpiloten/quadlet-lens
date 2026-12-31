@@ -121,8 +121,8 @@ exception in the [dependency policy](dependency-policy.md). A failed prerequisit
 
 Privileged operations and the root self-control use `/usr/bin/gnutimeout` from Ubuntu's signed
 `gnu-coreutils` package. Setup checks installed status, exclusive undiverted ownership and GNU
-version separately. Before sudo, each operation checks the current run's successful preparation
-receipt and the GNU version. A missing, incomplete or stale receipt refuses the operation.
+version. Preinstalled Podman frees APT time for ownership and disallows late installation. Before
+sudo, each operation needs a complete, current receipt from this run and checks the GNU version.
 
 Privileged deadlines are 16 seconds for listing, six for inspection/removal and eight for metadata,
 with two seconds of kill grace. The 20/10-second cleanup bounds reserve two seconds for launcher

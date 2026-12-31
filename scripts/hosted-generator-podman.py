@@ -28,6 +28,9 @@ class PreparationFailed(Exception):
 
 GNU_TIMEOUT = "/usr/bin/gnutimeout"
 GNU_PREREQUISITE_SECONDS = 7
+GNU_OWNERSHIP_SECONDS = 4
+PODMAN_INSTALL_WATCHDOG_SECONDS = 85
+PREINSTALLED_PODMAN_RESERVE_SECONDS = 10
 
 
 # Only accept stage/cleanup pairs consistent with the controller's execution order.
@@ -143,7 +146,9 @@ def timeout_receipt_path() -> pathlib.Path:
     return directory / f"quadlet-lens-timeout-prepared-{run}"
 
 
-def verify_gnu_timeout_prerequisite(deadline: float | None = None) -> bytes:
+def verify_gnu_timeout_prerequisite(
+    deadline: float | None = None, *, ownership_seconds: int = GNU_OWNERSHIP_SECONDS
+) -> bytes:
     def allowance(limit: int) -> float:
         if deadline is None:
             return limit
@@ -183,7 +188,7 @@ def verify_gnu_timeout_prerequisite(deadline: float | None = None) -> bytes:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=True,
-            timeout=allowance(4),
+            timeout=allowance(ownership_seconds),
         ).stdout
         require(
             owner == installed[1] + b": " + os.fsencode(GNU_TIMEOUT) + b"\n",
@@ -363,11 +368,16 @@ def prepare(destination: pathlib.Path) -> None:
     with preparation_stage("reset GNU timeout preparation receipt"):
         receipt = timeout_receipt_path()
         receipt.unlink(missing_ok=True)
+    with preparation_stage("plan Podman prerequisite budget"):
+        podman = pathlib.Path("/usr/bin/podman")
+        install_reserved = not podman.is_file()
+    ownership_seconds = GNU_OWNERSHIP_SECONDS
+    if not install_reserved:
+        # Reuse the APT watchdog budget while retaining extra setup headroom.
+        ownership_seconds += PODMAN_INSTALL_WATCHDOG_SECONDS - PREINSTALLED_PODMAN_RESERVE_SECONDS
     prerequisite_started = time.monotonic()
-    timeout_state = verify_gnu_timeout_prerequisite()
-    unused_prerequisite_seconds = GNU_PREREQUISITE_SECONDS - (
-        time.monotonic() - prerequisite_started
-    )
+    timeout_state = verify_gnu_timeout_prerequisite(ownership_seconds=ownership_seconds)
+    prerequisite_elapsed = time.monotonic() - prerequisite_started
 
     def require_current_timeout_prerequisite() -> None:
         require(
@@ -377,7 +387,8 @@ def prepare(destination: pathlib.Path) -> None:
 
     installed_podman = False
     with preparation_stage("install Podman prerequisite"):
-        if not pathlib.Path("/usr/bin/podman").is_file():
+        if not podman.is_file():
+            require(install_reserved, "Podman is missing without a reserved installation budget")
             # Ubuntu's signed APT archive owns package versions/integrity. This is
             # a documented host-prerequisite exception, not an inner generator pin.
             require_current_timeout_prerequisite()
@@ -389,7 +400,7 @@ def prepare(destination: pathlib.Path) -> None:
                     "apt-get update && apt-get install --yes --no-install-recommends podman",
                 ],
                 check=True,
-                timeout=85,
+                timeout=PODMAN_INSTALL_WATCHDOG_SECONDS,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -399,7 +410,7 @@ def prepare(destination: pathlib.Path) -> None:
             recheck_timeout = timeout_state != timeout_prerequisite_state()
         if recheck_timeout:
             timeout_state = verify_gnu_timeout_prerequisite(
-                time.monotonic() + unused_prerequisite_seconds
+                time.monotonic() + GNU_PREREQUISITE_SECONDS - prerequisite_elapsed
             )
     with preparation_stage("read rootful Podman info"):
         require_current_timeout_prerequisite()
