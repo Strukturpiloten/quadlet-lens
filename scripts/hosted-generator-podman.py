@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -23,6 +24,10 @@ class Rejected(ValueError):
 
 class PreparationFailed(Exception):
     """A preparation stage and a cause safe for hosted logs."""
+
+
+GNU_TIMEOUT = "/usr/bin/gnutimeout"
+GNU_PREREQUISITE_SECONDS = 7
 
 
 # Only accept stage/cleanup pairs consistent with the controller's execution order.
@@ -77,11 +82,145 @@ def hosted_environment(environment: Mapping[str, str], release: str) -> None:
     )
 
 
+def require_gnu_timeout(seconds: float) -> None:
+    report = subprocess.run(
+        [GNU_TIMEOUT, "--version"],
+        env={**os.environ, "LC_ALL": "C"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=seconds,
+    ).stdout
+    require(
+        re.fullmatch(
+            rb"(?:gnu)?timeout \(GNU coreutils\) [0-9]{1,3}(?:\.[0-9]{1,3}){1,2}",
+            report.partition(b"\n")[0],
+        )
+        is not None,
+        "GNU coreutils timeout identity is unavailable",
+    )
+
+
+def timeout_prerequisite_state() -> bytes:
+    stamps = []
+    for path in (
+        GNU_TIMEOUT,
+        "/var/lib/dpkg/status",
+        "/var/lib/dpkg/info",
+        "/var/lib/dpkg/updates",
+        "/var/lib/dpkg/diversions",
+    ):
+        try:
+            current = os.stat(path)
+        except FileNotFoundError:
+            if path != "/var/lib/dpkg/diversions":
+                raise
+            stamps.append(None)
+        else:
+            stamps.append(
+                (
+                    current.st_dev,
+                    current.st_ino,
+                    current.st_size,
+                    current.st_mtime_ns,
+                    current.st_ctime_ns,
+                )
+            )
+    return (json.dumps(stamps) + "\n").encode("ascii")
+
+
+def timeout_receipt_path() -> pathlib.Path:
+    run = f"generator-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    require(
+        re.fullmatch(r"generator-[0-9]+-[0-9]+", run) is not None
+        and len(run) <= 80
+        and run == os.environ.get("QUADLET_LENS_GENERATOR_RUN_ID"),
+        "invalid hosted generator run identity",
+    )
+    directory = pathlib.Path(os.environ["RUNNER_TEMP"])
+    require(directory.is_absolute(), "invalid hosted runner temporary directory")
+    return directory / f"quadlet-lens-timeout-prepared-{run}"
+
+
+def verify_gnu_timeout_prerequisite(deadline: float | None = None) -> bytes:
+    def allowance(limit: int) -> float:
+        if deadline is None:
+            return limit
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "GNU timeout prerequisite budget exhausted")
+        return min(limit, remaining)
+
+    dpkg = ["/usr/bin/dpkg-query", "--admindir=/var/lib/dpkg"]
+    environment = {**os.environ, "LC_ALL": "C"}
+    with preparation_stage("read GNU timeout prerequisite state"):
+        before = timeout_prerequisite_state()
+    with preparation_stage("read installed GNU timeout package"):
+        status = subprocess.run(
+            [
+                *dpkg,
+                "--show",
+                "--showformat=${binary:Package} ${db:Status-Status} ${db:Status-Eflag}\\n",
+                "gnu-coreutils",
+            ],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=allowance(1),
+        ).stdout
+        installed = re.fullmatch(rb"(gnu-coreutils(?::[a-z0-9-]+)?) installed ok\n", status)
+        if installed is None:
+            raise Rejected("one installed Ubuntu gnu-coreutils package is required")
+    with preparation_stage("verify GNU timeout ownership"):
+        # A package file list cannot exclude another owner. Search the exact
+        # path and refuse any extra owners or diversion records.
+        owner = subprocess.run(
+            [*dpkg, "--search", GNU_TIMEOUT],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=allowance(4),
+        ).stdout
+        require(
+            owner == installed[1] + b": " + os.fsencode(GNU_TIMEOUT) + b"\n",
+            "Ubuntu gnu-coreutils must be the unique undiverted owner of the hosted timeout",
+        )
+    with preparation_stage("verify GNU timeout version"):
+        require_gnu_timeout(allowance(2))
+        require(
+            before == timeout_prerequisite_state(),
+            "GNU timeout prerequisite changed during verification",
+        )
+    return before
+
+
+def require_prepared_gnu_timeout() -> None:
+    receipt = timeout_receipt_path()
+    state = timeout_prerequisite_state()
+    expected = receipt.name.encode("ascii") + b"\n" + state
+    with open(
+        os.open(receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb", buffering=0
+    ) as source:
+        require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "invalid GNU timeout receipt")
+        require(
+            source.read(len(expected) + 1) == expected,
+            "GNU timeout preparation is stale or incomplete",
+        )
+    require_gnu_timeout(1)
+    require(
+        state == timeout_prerequisite_state(), "GNU timeout prerequisite changed after preparation"
+    )
+
+
 def privileged_timeout_prefix(seconds: int) -> list[str]:
     return [
         "/usr/bin/sudo",
         "-n",
-        "/usr/bin/timeout",
+        GNU_TIMEOUT,
         "--signal=TERM",
         "--kill-after=2s",
         f"{seconds}s",
@@ -221,10 +360,27 @@ def prepare(destination: pathlib.Path) -> None:
             destination == pathlib.Path("target/release-evidence/outer-podman.json"),
             "invalid prerequisite output",
         )
+    with preparation_stage("reset GNU timeout preparation receipt"):
+        receipt = timeout_receipt_path()
+        receipt.unlink(missing_ok=True)
+    prerequisite_started = time.monotonic()
+    timeout_state = verify_gnu_timeout_prerequisite()
+    unused_prerequisite_seconds = GNU_PREREQUISITE_SECONDS - (
+        time.monotonic() - prerequisite_started
+    )
+
+    def require_current_timeout_prerequisite() -> None:
+        require(
+            timeout_state == timeout_prerequisite_state(),
+            "GNU timeout prerequisite changed during preparation",
+        )
+
+    installed_podman = False
     with preparation_stage("install Podman prerequisite"):
         if not pathlib.Path("/usr/bin/podman").is_file():
             # Ubuntu's signed APT archive owns package versions/integrity. This is
             # a documented host-prerequisite exception, not an inner generator pin.
+            require_current_timeout_prerequisite()
             subprocess.run(
                 [
                     *privileged_timeout_prefix(80),
@@ -237,7 +393,16 @@ def prepare(destination: pathlib.Path) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            installed_podman = True
+    if installed_podman:
+        with preparation_stage("read GNU timeout prerequisite state after APT"):
+            recheck_timeout = timeout_state != timeout_prerequisite_state()
+        if recheck_timeout:
+            timeout_state = verify_gnu_timeout_prerequisite(
+                time.monotonic() + unused_prerequisite_seconds
+            )
     with preparation_stage("read rootful Podman info"):
+        require_current_timeout_prerequisite()
         raw = subprocess.run(
             command(["info", "--format", "json"], os.environ),
             check=True,
@@ -256,12 +421,17 @@ def prepare(destination: pathlib.Path) -> None:
     with preparation_stage("validate rootful Podman profile"):
         metadata = profile(raw, package)
     with preparation_stage("verify root timeout control"):
+        require_current_timeout_prerequisite()
         metadata["timeout_self_control"] = native_timeout_control()
     with preparation_stage("write outer Podman evidence"):
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("x", encoding="utf-8") as output:
             json.dump(metadata, output, sort_keys=True)
             output.write("\n")
+    with preparation_stage("publish GNU timeout preparation receipt"):
+        require_current_timeout_prerequisite()
+        with receipt.open("xb") as output:
+            output.write(receipt.name.encode("ascii") + b"\n" + timeout_state)
 
 
 def main(arguments: list[str]) -> int:
@@ -277,6 +447,7 @@ def main(arguments: list[str]) -> int:
                 os.environ, pathlib.Path("/etc/os-release").read_text(encoding="utf-8")
             )
             argv = command(arguments, os.environ)
+            require_prepared_gnu_timeout()
             os.execv(argv[0], argv)
         return 0
     except PreparationFailed as error:

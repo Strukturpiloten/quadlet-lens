@@ -110,25 +110,25 @@ application contracts; neither dry run is runtime evidence.
 
 ## Outer Podman prerequisite
 
-Local execution uses Podman only. The default is `podman`; an explicit path to a Podman launcher
-is supported, but Docker selection and automatic fallback are rejected. Local checks do not
-require sudo or the hosted setup script.
+Local checks use `podman` or an explicit Podman launcher, without sudo or hosted setup.
+Docker and automatic engine fallback are rejected.
 
-Scheduled, manual and Release runs share the rootful hosted launcher in
-[`scripts/hosted-generator-podman.py`](../scripts/hosted-generator-podman.py). It checks the reviewed
-Ubuntu runner, installs missing Podman only from its signed distribution APT archive, verifies
-local rootful engine facts and records the actual engine, package and OCI runtime versions.
-The host package is a documented prerequisite exception, not a pinned inner Podman release;
-see [dependency policy](dependency-policy.md). Missing or contradictory prerequisites fail,
-never skip or switch to Docker. The same launcher handles exact-label cleanup.
+Scheduled, manual and Release runs share the
+[hosted launcher](../scripts/hosted-generator-podman.py) for exact-label cleanup and local rootful
+Podman with remote mode disabled. It verifies the profile and records engine, package and OCI
+runtime versions. It installs missing Podman only from signed Ubuntu APT, the host prerequisite
+exception in the [dependency policy](dependency-policy.md). A failed prerequisite stops setup.
 
-The launcher explicitly disables remote mode. Timeouts run under sudo with the Podman client:
-16 seconds for listing, six for inspection/removal, eight for metadata, and two seconds of kill
-grace. Listing/removal also reserve two seconds of launcher overhead inside the existing
-20/10-second cleanup bounds. Container operations are capped at 30 minutes
-in the generator step and four minutes in the application step; overall job/step limits remain
-authoritative. Source builds use the calling host UID/GID with rootful outer Podman so their
-output and caches remain caller-owned. Local rootless Podman retains its user-namespace mapping.
+Privileged operations and the root self-control use `/usr/bin/gnutimeout` from Ubuntu's signed
+`gnu-coreutils` package. Setup checks installed status, exclusive undiverted ownership and GNU
+version separately. Before sudo, each operation checks the current run's successful preparation
+receipt and the GNU version. A missing, incomplete or stale receipt refuses the operation.
+
+Privileged deadlines are 16 seconds for listing, six for inspection/removal and eight for metadata,
+with two seconds of kill grace. The 20/10-second cleanup bounds reserve two seconds for launcher
+overhead, including the version probe. Container caps are 30 minutes for generators and four for
+applications, subject to step and job limits. Rootful source builds use the caller's UID/GID for
+caller-owned outputs and caches. Local rootless Podman keeps its user-namespace mapping.
 
 Nested Podman re-exec during generator dry runs and the exact image-version probe receives
 `QUADLET_LENS_PODMAN_PRIVILEGED_GENERATORS=true` in the hosted workflow. Only those operations

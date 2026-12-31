@@ -33,7 +33,7 @@ select.select([controller_fd], [], [])
 os.kill(os.getpid(), signal.SIGKILL)
 """
 
-PREFIX = ["/usr/bin/sudo", "-n", "/usr/bin/timeout", "--signal=TERM", "--kill-after=2s", "1s"]
+PREFIX = ["/usr/bin/sudo", "-n", "/usr/bin/gnutimeout", "--signal=TERM", "--kill-after=2s", "1s"]
 
 
 def identity(pid):
