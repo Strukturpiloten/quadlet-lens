@@ -48,6 +48,10 @@ MOCK_TIMEOUT = {
     "descendants": "sigkill-reaped",
     "elapsed_ms": 3000,
 }
+GNU_TIMEOUT_PREREQUISITE = (
+    subprocess.CompletedProcess([], 0, b"gnu-coreutils: /usr/bin/gnutimeout\n"),
+    subprocess.CompletedProcess([], 0, b"timeout (GNU coreutils) 9.7\n"),
+)
 
 
 class HostedPodmanTests(unittest.TestCase):
@@ -91,7 +95,7 @@ class HostedPodmanTests(unittest.TestCase):
                 [
                     "/usr/bin/sudo",
                     "-n",
-                    "/usr/bin/timeout",
+                    "/usr/bin/gnutimeout",
                     "--signal=TERM",
                     "--kill-after=2s",
                     f"{seconds}s",
@@ -162,6 +166,7 @@ class HostedPodmanTests(unittest.TestCase):
         destination = self.preparation_destination()
         raw = json.dumps(AUTHORED).encode()
         responses = [
+            *GNU_TIMEOUT_PREREQUISITE,
             subprocess.CompletedProcess([], 0),
             subprocess.CompletedProcess([], 0, raw),
             subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
@@ -184,10 +189,18 @@ class HostedPodmanTests(unittest.TestCase):
         )
         self.assertEqual(
             run.call_args_list[0].args[0],
+            ["/usr/bin/dpkg-query", "--search", "/usr/bin/gnutimeout"],
+        )
+        self.assertEqual(
+            run.call_args_list[1].args[0],
+            ["/usr/bin/gnutimeout", "--version"],
+        )
+        self.assertEqual(
+            run.call_args_list[2].args[0],
             [
                 "/usr/bin/sudo",
                 "-n",
-                "/usr/bin/timeout",
+                "/usr/bin/gnutimeout",
                 "--signal=TERM",
                 "--kill-after=2s",
                 "80s",
@@ -196,11 +209,68 @@ class HostedPodmanTests(unittest.TestCase):
                 "apt-get update && apt-get install --yes --no-install-recommends podman",
             ],
         )
-        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [85, 12, 3])
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [2, 1, 85, 12, 3])
         for call in run.call_args_list:
             self.assertTrue(call.kwargs["check"])
             self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
         native.assert_called_once_with()
+
+    def test_prepare_refuses_missing_or_wrong_gnu_timeout_before_privileged_work(self):
+        destination = self.preparation_destination()
+        owner, _ = GNU_TIMEOUT_PREREQUISITE
+        for responses, refusal in (
+            (
+                [subprocess.CalledProcessError(1, ["dpkg-query"])],
+                "command exited 1",
+            ),
+            (
+                [subprocess.CompletedProcess([], 0, b"rust-coreutils: /usr/bin/gnutimeout\n")],
+                "Ubuntu gnu-coreutils must own the hosted timeout",
+            ),
+            ([owner, FileNotFoundError(errno.ENOENT, "fixture-private-path")], "ENOENT"),
+            (
+                [owner, subprocess.CompletedProcess([], 0, b"timeout (uutils coreutils) 0.10.0\n")],
+                "GNU coreutils timeout identity is unavailable",
+            ),
+            ([owner, subprocess.TimeoutExpired(["gnutimeout"], 1)], "command timed out"),
+        ):
+            with (
+                self.subTest(refusal=refusal),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(HOSTED.subprocess, "run", side_effect=responses) as run,
+                mock.patch.object(HOSTED, "native_timeout_control") as native,
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
+                self.assertEqual(
+                    errors.getvalue(),
+                    f"hosted Podman preparation failed at verify GNU timeout prerequisite: {refusal}\n",
+                )
+                self.assertEqual(run.call_count, len(responses))
+                native.assert_not_called()
+                self.assertFalse(destination.exists())
+
+    def test_hosted_cleanup_operation_executes_only_with_gnu_timeout(self):
+        command = ["ps", "--all", "--quiet"]
+        for response, status in (
+            (subprocess.CompletedProcess([], 0, b"gnutimeout (GNU coreutils) 9.7\n"), 0),
+            (subprocess.CompletedProcess([], 0, b"timeout (uutils coreutils) 0.10.0\n"), 1),
+            (FileNotFoundError(errno.ENOENT, "fixture-private-path"), 1),
+        ):
+            with (
+                self.subTest(status=status),
+                mock.patch.object(HOSTED, "hosted_environment"),
+                mock.patch.object(HOSTED.subprocess, "run", side_effect=[response]) as run,
+                mock.patch.object(HOSTED.os, "execv") as execute,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(HOSTED.main(command), status)
+                self.assertEqual(run.call_args.args[0], ["/usr/bin/gnutimeout", "--version"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 1)
+                if status:
+                    execute.assert_not_called()
+                else:
+                    execute.assert_called_once_with("/usr/bin/sudo", HOSTED.command(command, {}))
 
     def test_preparation_failures_report_only_stage_and_safe_cause(self):
         destination = self.preparation_destination()
@@ -216,6 +286,10 @@ class HostedPodmanTests(unittest.TestCase):
             (
                 "read rootful Podman info: command timed out",
                 [installed, subprocess.TimeoutExpired(sensitive, 12, output=sensitive)],
+            ),
+            (
+                "read rootful Podman info: command exited 137",
+                [installed, subprocess.CalledProcessError(137, sensitive)],
             ),
             (
                 "read Podman package identity: killed by signal 9",
@@ -244,7 +318,9 @@ class HostedPodmanTests(unittest.TestCase):
                 mock.patch.object(pathlib.Path, "is_file", return_value=False),
                 mock.patch.object(HOSTED, "hosted_environment"),
                 mock.patch.object(HOSTED, "native_timeout_control") as native,
-                mock.patch.object(HOSTED.subprocess, "run", side_effect=responses) as run,
+                mock.patch.object(
+                    HOSTED.subprocess, "run", side_effect=[*GNU_TIMEOUT_PREREQUISITE, *responses]
+                ) as run,
                 redirect_stderr(io.StringIO()) as diagnostics,
             ):
                 self.assertEqual(HOSTED.main(["prepare", str(destination)]), 1)
@@ -252,7 +328,7 @@ class HostedPodmanTests(unittest.TestCase):
                     diagnostics.getvalue(), f"hosted Podman preparation failed at {expected}\n"
                 )
                 self.assertFalse(destination.exists())
-                self.assertEqual(run.call_count, len(responses))
+                self.assertEqual(run.call_count, len(GNU_TIMEOUT_PREREQUISITE) + len(responses))
                 native.assert_not_called()
 
     def test_prepare_preserves_existing_evidence_on_write_refusal(self):
@@ -267,6 +343,7 @@ class HostedPodmanTests(unittest.TestCase):
                 HOSTED.subprocess,
                 "run",
                 side_effect=[
+                    *GNU_TIMEOUT_PREREQUISITE,
                     subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
                     subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
                 ],
@@ -363,6 +440,7 @@ class HostedPodmanTests(unittest.TestCase):
                     HOSTED.subprocess,
                     "run",
                     side_effect=[
+                        *GNU_TIMEOUT_PREREQUISITE,
                         subprocess.CompletedProcess([], 0, json.dumps(AUTHORED).encode()),
                         subprocess.CompletedProcess([], 0, b"4.9.3+ds1"),
                     ],
@@ -477,6 +555,7 @@ class HostedPodmanTests(unittest.TestCase):
         fail_cleanup=False,
         child_signal=signal.SIGKILL,
         before_write=None,
+        worker_only_at=None,
     ):
         # Independent fake kernel/process observations. No sudo, prctl, pidfd,
         # signal, fork, /proc read or process launch is actually performed.
@@ -501,6 +580,11 @@ class HostedPodmanTests(unittest.TestCase):
                 handlers[signal.SIGTERM](signal.SIGTERM, None)
             if exit_at is not None and value >= exit_at:
                 live.clear()
+            if worker_only_at is not None and value >= worker_only_at:
+                # The wrapper waited for its direct worker. The controller can
+                # still observe and must clean the surviving adopted descendant.
+                live.difference_update((200, 201))
+                reaped.add(201)
             return value
 
         def descendants(pid):
@@ -536,7 +620,7 @@ class HostedPodmanTests(unittest.TestCase):
 
         def poll():
             if 200 not in live:
-                process.returncode = -signal.SIGKILL
+                process.returncode = 137 if worker_only_at is not None else -signal.SIGKILL
                 reaped.add(200)
             return process.returncode
 
@@ -575,9 +659,10 @@ class HostedPodmanTests(unittest.TestCase):
         ):
             library.return_value.prctl.return_value = 0
             status = CONTROL.main(CONTROL.PREFIX)
-        self.assertEqual(
-            {fd for fd, _when in killed}, {1200, 1201, 1202} if exit_at is None else set()
-        )
+        expected_cleanup = {1200, 1201, 1202} if exit_at is None else set()
+        if worker_only_at is not None:
+            expected_cleanup = {1202}
+        self.assertEqual({fd for fd, _when in killed}, expected_cleanup)
         self.assertTrue(all(when < 5.5 for _fd, when in killed))
         self.assertEqual(reaped, {200, 201, 202})
         self.assertFalse(live)
@@ -604,14 +689,16 @@ class HostedPodmanTests(unittest.TestCase):
         )
 
     def test_ineffective_inner_timeout_fails_and_uses_reserved_exact_cleanup(self):
-        self.assertEqual(
-            self.model_inner_timeout(),
-            (
-                1,
-                "quadlet-root-timeout elapsed-window passed\n",
-                "root timeout self-control failed\n",
-            ),
-        )
+        for worker_only_at in (None, 3.011):
+            with self.subTest(worker_only_at=worker_only_at):
+                self.assertEqual(
+                    self.model_inner_timeout(worker_only_at=worker_only_at),
+                    (
+                        1,
+                        "quadlet-root-timeout elapsed-window passed\n",
+                        "root timeout self-control failed\n",
+                    ),
+                )
 
     def test_late_cancel_fails_and_reaps_inside_the_original_deadline(self):
         self.assertEqual(

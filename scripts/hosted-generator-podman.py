@@ -25,6 +25,9 @@ class PreparationFailed(Exception):
     """A preparation stage and a cause safe for hosted logs."""
 
 
+GNU_TIMEOUT = "/usr/bin/gnutimeout"
+
+
 # Only accept stage/cleanup pairs consistent with the controller's execution order.
 ROOT_TIMEOUT_FAILURE = re.compile(
     rb"quadlet-root-timeout (?:"
@@ -77,11 +80,31 @@ def hosted_environment(environment: Mapping[str, str], release: str) -> None:
     )
 
 
+def require_gnu_timeout() -> None:
+    report = subprocess.run(
+        [GNU_TIMEOUT, "--version"],
+        env={**os.environ, "LC_ALL": "C"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=1,
+    ).stdout
+    require(
+        re.fullmatch(
+            rb"(?:gnu)?timeout \(GNU coreutils\) [0-9]{1,3}(?:\.[0-9]{1,3}){1,2}",
+            report.partition(b"\n")[0],
+        )
+        is not None,
+        "GNU coreutils timeout identity is unavailable",
+    )
+
+
 def privileged_timeout_prefix(seconds: int) -> list[str]:
     return [
         "/usr/bin/sudo",
         "-n",
-        "/usr/bin/timeout",
+        GNU_TIMEOUT,
         "--signal=TERM",
         "--kill-after=2s",
         f"{seconds}s",
@@ -221,6 +244,23 @@ def prepare(destination: pathlib.Path) -> None:
             destination == pathlib.Path("target/release-evidence/outer-podman.json"),
             "invalid prerequisite output",
         )
+    with preparation_stage("verify GNU timeout prerequisite"):
+        owner = subprocess.run(
+            ["/usr/bin/dpkg-query", "--search", GNU_TIMEOUT],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=2,
+        ).stdout
+        require(
+            re.fullmatch(
+                rb"gnu-coreutils(?::[a-z0-9-]+)?: " + re.escape(os.fsencode(GNU_TIMEOUT)) + rb"\n",
+                owner,
+            )
+            is not None,
+            "Ubuntu gnu-coreutils must own the hosted timeout",
+        )
+        require_gnu_timeout()
     with preparation_stage("install Podman prerequisite"):
         if not pathlib.Path("/usr/bin/podman").is_file():
             # Ubuntu's signed APT archive owns package versions/integrity. This is
@@ -277,6 +317,7 @@ def main(arguments: list[str]) -> int:
                 os.environ, pathlib.Path("/etc/os-release").read_text(encoding="utf-8")
             )
             argv = command(arguments, os.environ)
+            require_gnu_timeout()
             os.execv(argv[0], argv)
         return 0
     except PreparationFailed as error:
